@@ -41,6 +41,7 @@ func (h *Handlers) RegisterRoutes(mux *http.ServeMux) {
 	api("/api/goals/today", h.GoalTodayAPI)
 	api("/api/goals/match", h.GoalMatchAPI)
 	api("/api/heart-rate-zones", h.HeartRateZonesAPI)
+	api("/api/ftp", h.FTPAPI)
 	api("/api/diet", h.DietAPI)
 	api("/api/diet/insights", h.DietInsightsAPI)
 	api("/api/diet/target", h.DietTargetAPI)

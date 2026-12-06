@@ -34,13 +34,14 @@ export function VerdictBadge({ status }: { status: VerdictStatus }) {
 /**
  * A session's description split into its name, like "Easy run 8 km", and
  * the target after it, like " · zone 2", which starts at the first " · ",
- * ": ", " in zone" or " @ ". Sessions planned before zones were described
- * as "130–145 bpm", @ before intervals' and tempo's. A description without
- * a zone or bpm is all name.
+ * ": ", " in zone", " at " (rides in watts, once an FTP is set) or " @ ".
+ * Sessions planned before zones were described as "130–145 bpm", @ before
+ * intervals' and tempo's. A description without a zone, bpm or FTP is all
+ * name.
  */
 export function splitDescription(description: string) {
-  const at = description.search(/ · |: | in zone| @ /);
-  if (at < 0 || !/zone|bpm/.test(description.slice(at))) return { name: description, details: '' };
+  const at = description.search(/ · |: | in zone| at | @ /);
+  if (at < 0 || !/zone|bpm|FTP/.test(description.slice(at))) return { name: description, details: '' };
   return { name: description.slice(0, at), details: description.slice(at) };
 }
 

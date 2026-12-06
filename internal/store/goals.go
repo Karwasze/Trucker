@@ -169,7 +169,8 @@ func (s *Store) ActiveGoal() (*Goal, error) {
 
 // GoalSessions returns a goal's sessions from from to to (YYYY-MM-DD, ""
 // for no bound), by date, each with the workout that filled it (without
-// samples) and its verdict as of today.
+// samples) and its verdict as of today. Rides are described in watts by
+// the FTP of their day, once there is one (see describeRides).
 func (s *Store) GoalSessions(goalID int, from, to, today string) ([]PlannedSession, error) {
 	if to == "" {
 		to = "9999-12-31"
@@ -178,6 +179,11 @@ func (s *Store) GoalSessions(goalID int, from, to, today string) ([]PlannedSessi
 	if err != nil {
 		return nil, err
 	}
+	ftps, err := s.allFTPs()
+	if err != nil {
+		return nil, err
+	}
+	describeRides(sessions, ftps)
 	for i := range sessions {
 		if err := judge(s.db, &sessions[i], today); err != nil {
 			return nil, err

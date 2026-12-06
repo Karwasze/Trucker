@@ -47,6 +47,13 @@ test.each([
   ],
   ['Tempo run 10 km: the middle half @ 150–160 bpm', 'Tempo run 10 km', ': the middle half @ 150–160 bpm'],
   ['Race: run 10 km', 'Race: run 10 km', ''],
+  ['Easy ride 40 km · 134–180 W (56–75% FTP)', 'Easy ride 40 km', ' · 134–180 W (56–75% FTP)'],
+  [
+    'Intervals 4×8 min at 218–252 W (91–105% FTP), 4 min easy · 40 km in all',
+    'Intervals 4×8 min',
+    ' at 218–252 W (91–105% FTP), 4 min easy · 40 km in all',
+  ],
+  ['Recovery ride 20 km · below 132 W (< 55% FTP)', 'Recovery ride 20 km', ' · below 132 W (< 55% FTP)'],
 ])('splits %s into its name and its target', (description, name, details) => {
   expect(splitDescription(description)).toEqual({ name, details });
 });

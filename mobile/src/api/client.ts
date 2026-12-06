@@ -12,6 +12,7 @@ import type {
   Goal,
   GoalToday,
   ExerciseDB,
+  FTP,
   HeartRateZones,
   Insights,
   MuscleTarget,
@@ -129,6 +130,12 @@ export function createApi(baseUrl: string) {
         method: 'PUT',
         body: JSON.stringify({ date, zone_starts }),
       }),
+
+    /** The FTP in effect on `date`, or null before any was set. */
+    ftp: (date: string) => request<FTP | null>(`/api/ftp?date=${q(date)}`),
+    /** Records the FTP (watts) as of `date`; rides from then on are described in watts. */
+    setFTP: (date: string, watts: number) =>
+      request<FTP>('/api/ftp', { method: 'PUT', body: JSON.stringify({ date, watts }) }),
 
     /** Days logged, oldest first, all of them or those within `range`. */
     listDiet: async (range?: DateRange) => (await request<DietDay[] | null>(`/api/diet${within(range)}`)) ?? [],

@@ -12,6 +12,7 @@ import { useQuery } from '@/hooks/use-query';
 import { useTheme } from '@/hooks/use-theme';
 import { HealthCard } from '@/health/health-card';
 import { ExerciseMuscles } from '@/settings/exercise-muscles';
+import { FtpCard } from '@/settings/ftp-card';
 import { ENVIRONMENT_NAMES, useSettings, type Environment } from '@/settings/settings-context';
 import { useTimer } from '@/timer/timer-context';
 import {
@@ -79,6 +80,9 @@ export default function SettingsScreen() {
       <SectionLabel>Diet</SectionLabel>
       <DietReminderCard />
       <TargetWeightCard />
+
+      <SectionLabel>Cycling</SectionLabel>
+      <FtpCard />
 
       <SectionLabel>Apple Health</SectionLabel>
       <HealthCard />

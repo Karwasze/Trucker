@@ -16,6 +16,7 @@ const server = () =>
     'GET /api/exercise-muscles': {},
     'GET /api/diet': [],
     'GET /api/diet/target': { target_weight_kg: 78 },
+    'GET /api/ftp': { date: '2026-11-01', watts: 240 },
     'DELETE /api/exercises': { success: true },
   });
 
@@ -40,6 +41,12 @@ test('the target weight is set under Diet', async () => {
   server();
   await renderInApp(<SettingsScreen />);
   expect(await screen.findByLabelText('Target weight in kg')).toHaveDisplayValue('78');
+});
+
+test('the FTP is set under Cycling', async () => {
+  server();
+  await renderInApp(<SettingsScreen />);
+  expect(await screen.findByLabelText('FTP in watts')).toHaveDisplayValue('240');
 });
 
 test('testing the server reports how many exercises it has', async () => {

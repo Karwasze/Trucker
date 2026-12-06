@@ -340,6 +340,9 @@ export type HeartRateZones = {
   zones: HeartRateZone[];
 };
 
+/** A functional threshold power (watts), in effect from `date`. */
+export type FTP = { date: string; watts: number };
+
 /** A session of a goal's plan; speeds are m/s. */
 export type PlannedSession = {
   id: number;

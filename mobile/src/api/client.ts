@@ -133,6 +133,8 @@ export function createApi(baseUrl: string) {
 
     /** The FTP in effect on `date`, or null before any was set. */
     ftp: (date: string) => request<FTP | null>(`/api/ftp?date=${q(date)}`),
+    /** Every FTP set, oldest first. */
+    ftpHistory: async () => (await request<FTP[] | null>('/api/ftp')) ?? [],
     /** Records the FTP (watts) as of `date`; rides from then on are described in watts. */
     setFTP: (date: string, watts: number) =>
       request<FTP>('/api/ftp', { method: 'PUT', body: JSON.stringify({ date, watts }) }),

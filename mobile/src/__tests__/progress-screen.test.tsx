@@ -67,6 +67,7 @@ function server({ exercises = ['Squat'], rides = true } = {}) {
       : [],
     'GET /api/bodyweight': [{ date: '2026-10-18', weight: 82.4 }],
     'PUT /api/bodyweight': ({ body }: Request) => body,
+    'GET /api/ftp': [{ date: '2026-09-01', watts: 247 }],
   });
 }
 
@@ -215,6 +216,15 @@ test('opened on cycling from elsewhere, the weekly distance names the ride’s w
   await renderProgress();
   expect(await screen.findByText('Latest · Week of 12 Oct – 18 Oct')).toBeOnTheScreen();
   expect(timespanValue()).toBe('1 year');
+});
+
+test('the cycling page shows the FTP and W/kg from the weigh-ins', async () => {
+  jest.mocked(useLocalSearchParams).mockReturnValue({ activity: 'cycling' });
+  server();
+  await renderProgress();
+  expect(await screen.findByText('Watts per kg')).toBeOnTheScreen();
+  // 247 W over the 82.4 kg weigh-in.
+  expect(screen.getByText('3.00')).toBeOnTheScreen();
 });
 
 test('while Health is still reading, the stored log shows with a syncing note', async () => {

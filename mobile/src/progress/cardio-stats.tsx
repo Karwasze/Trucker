@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
 import { localDate } from '@/api/client';
@@ -25,17 +26,20 @@ function speedValue(activity: CardioActivity, w: CardioWorkout) {
 
 /**
  * An activity's cardio workouts on the Progress tab: totals over the
- * timespan, weekly distance, speed per session and the sessions themselves.
+ * timespan, weekly distance, speed per session, any `charts` of the
+ * activity's own (shown even without sessions) and the sessions themselves.
  * `all` is sorted by date.
  */
 export function CardioStats({
   activity,
   workouts: all,
   timespan,
+  charts,
 }: {
   activity: CardioActivity;
   workouts: CardioWorkout[];
   timespan: Timespan;
+  charts?: ReactNode;
 }) {
   const start = timespanStart(timespan);
   const workouts = start ? all.filter((w) => w.date >= start) : all;
@@ -60,9 +64,12 @@ export function CardioStats({
 
   if (workouts.length === 0) {
     return (
-      <Card>
-        <Message>No sessions in the last {timespan.label}.</Message>
-      </Card>
+      <>
+        <Card>
+          <Message>No sessions in the last {timespan.label}.</Message>
+        </Card>
+        {charts}
+      </>
     );
   }
 
@@ -96,6 +103,8 @@ export function CardioStats({
           />
         </Card>
       )}
+
+      {charts}
 
       <SectionLabel>Sessions</SectionLabel>
       <Card>

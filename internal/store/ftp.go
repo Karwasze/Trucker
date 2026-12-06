@@ -64,6 +64,15 @@ func ftpOn(q querier, date string) (*FTP, error) {
 	return &f, nil
 }
 
+// FTPHistory returns every FTP, oldest first, empty without any.
+func (s *Store) FTPHistory() ([]FTP, error) {
+	all, err := s.allFTPs()
+	if all == nil && err == nil {
+		all = []FTP{}
+	}
+	return all, err
+}
+
 // allFTPs returns every FTP, oldest first.
 func (s *Store) allFTPs() ([]FTP, error) {
 	rows, err := s.db.Query(`SELECT date, watts FROM ftp_profiles ORDER BY date`)

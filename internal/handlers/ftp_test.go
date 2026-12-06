@@ -52,10 +52,34 @@ func TestFTPAPI_Invalid(t *testing.T) {
 			t.Errorf("%s: expected 400, got %d", body, w.Code)
 		}
 	}
-	req := httptest.NewRequest("GET", "/api/ftp", nil)
+	req := httptest.NewRequest("GET", "/api/ftp?date=06/12/2026", nil)
 	w := httptest.NewRecorder()
 	h.FTPAPI(w, req)
 	if w.Code != http.StatusBadRequest {
-		t.Errorf("GET without date: expected 400, got %d", w.Code)
+		t.Errorf("GET with a bad date: expected 400, got %d", w.Code)
+	}
+}
+
+func TestFTPAPI_History(t *testing.T) {
+	h, _ := newTestHandlers(t)
+
+	get := func() string {
+		req := httptest.NewRequest("GET", "/api/ftp", nil)
+		w := httptest.NewRecorder()
+		h.FTPAPI(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", w.Code)
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	if body := get(); body != "[]" {
+		t.Errorf("expected an empty history, got %s", body)
+	}
+	for _, body := range []string{`{"date":"2026-12-06","watts":250}`, `{"date":"2026-10-01","watts":240}`} {
+		req := httptest.NewRequest("PUT", "/api/ftp", strings.NewReader(body))
+		h.FTPAPI(httptest.NewRecorder(), req)
+	}
+	if body := get(); body != `[{"date":"2026-10-01","watts":240},{"date":"2026-12-06","watts":250}]` {
+		t.Errorf("expected the history oldest first, got %s", body)
 	}
 }

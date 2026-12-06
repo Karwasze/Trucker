@@ -16,6 +16,7 @@ import { useQuery } from '@/hooks/use-query';
 import { BodyweightStats } from '@/progress/bodyweight-stats';
 import { CardioStats } from '@/progress/cardio-stats';
 import { DietStats } from '@/progress/diet-stats';
+import { FtpStats } from '@/progress/ftp-stats';
 import { useOpenedWith, useProgressTimespan } from '@/progress/progress-context';
 import { personalRecords } from '@/progress/records';
 import { CATEGORIES, categoryOf, seriesKey, seriesLabel, type Category, type Series } from '@/progress/series';
@@ -233,6 +234,7 @@ function ProgressPage({
           activity={series.activity}
           workouts={(cardio.data ?? []).filter((w) => w.activity === series.activity)}
           timespan={timespan}
+          charts={series.activity === 'cycling' && <FtpStats bodyweight={bodyweight ?? []} timespan={timespan} />}
         />
       ) : !exerciseData.data || exerciseData.data.length === 0 ? (
         <Message loading={!exerciseData.error} error={exerciseData.error} />

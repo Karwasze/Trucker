@@ -27,6 +27,7 @@ import { PHASE_NAMES } from '@/goals/presets';
 import { BodyMap } from '@/insights/body-map';
 import { bodyInsights } from '@/insights/body-insights';
 import { cardioInsights } from '@/insights/cardio-insights';
+import { FtpInsights } from '@/insights/ftp-insights';
 import { InsightSections, type Insight } from '@/insights/insight-section';
 import { strengthInsights } from '@/insights/strength-insights';
 import { ZoneRanges } from '@/health/heart-rate-zones';
@@ -344,6 +345,8 @@ function CardioContent({ data, timespan }: { data: Insights; timespan: Timespan 
       )}
 
       <ZoneRanges />
+
+      <FtpInsights goal={data.goal?.goal} timespan={timespan} />
 
       {data.triathlon && <TriathlonInsights summary={data.triathlon} timespan={timespan} />}
     </>

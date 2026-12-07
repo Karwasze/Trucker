@@ -382,8 +382,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
+  // The name keeps its width, so a long result wraps instead of breaking
+  // the name mid-word; a long name wraps between words within its share.
   progressionName: {
-    flexShrink: 1,
+    flexShrink: 0,
+    maxWidth: '45%',
   },
   progressionResult: {
     flexShrink: 1,

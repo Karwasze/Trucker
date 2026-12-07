@@ -89,6 +89,8 @@ test('finishing logs only the ticked sets and shows the progression', async () =
 
   expect(await screen.findByText('Workout logged ✓')).toBeOnTheScreen();
   expect(screen.getByText('Weight goes up next time')).toBeOnTheScreen();
+  // A long result doesn't squeeze the lift's name until it breaks mid-word.
+  expect(screen.getByText('Squat')).toHaveStyle({ flexShrink: 0, maxWidth: '45%' });
   expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
     date: TODAY,
     plan_id: 1,

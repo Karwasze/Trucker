@@ -5,7 +5,8 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { earnedKeys, medal, tierDetail, tierKey, tierLabel } from '@/achievements/achievements';
-import type { Achievement } from '@/api/types';
+import { localDate } from '@/api/client';
+import type { Achievement, PlayerLevel } from '@/api/types';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -13,6 +14,13 @@ import { useSettings } from '@/settings/settings-context';
 
 /** The earned tiers already shown, per server, so only new ones are celebrated. */
 const SEEN_KEY = 'trucker.achievements.seen';
+/** The achievements already known, per server: tiers of new ones (added by a server update) aren't celebrated. */
+const KNOWN_KEY = 'trucker.achievements.known';
+/** The level already shown, per server. */
+const LEVEL_KEY = 'trucker.achievements.level';
+
+/** The categories before achievements were known by ID; the others came after. */
+const FIRST_CATEGORIES: Achievement['category'][] = ['pace', 'distance', 'triathlon', 'strength'];
 
 /** A newly earned tier: the highest one of its achievement. */
 type Unlocked = { achievement: Achievement; tier: number };
@@ -28,33 +36,56 @@ const AchievementsContext = createContext<AchievementsState>({ check: () => {} }
 export const useAchievements = () => use(AchievementsContext);
 
 /**
- * Celebrates achievements as they are earned. The first check on a server
- * only remembers what is earned already, so a new install doesn't celebrate
- * everything done before.
+ * Celebrates achievements as they are earned, and levels as they are
+ * reached. The first check on a server only remembers what is earned
+ * already, so a new install doesn't celebrate everything done before; the
+ * same goes for achievements a server update adds.
  */
 export function AchievementsProvider({ children }: { children: ReactNode }) {
   const { api, serverUrl, loaded } = useSettings();
   const [unlocked, setUnlocked] = useState<Unlocked[]>([]);
+  const [levelUp, setLevelUp] = useState<PlayerLevel | null>(null);
   // Checks run one after another, so two at once don't both celebrate a tier.
   const queue = useRef(Promise.resolve());
 
   const check = useCallback(() => {
     if (!serverUrl) return;
     const key = `${SEEN_KEY}:${serverUrl}`;
+    const knownKey = `${KNOWN_KEY}:${serverUrl}`;
+    const levelKey = `${LEVEL_KEY}:${serverUrl}`;
     queue.current = queue.current
       .then(async () => {
-        const [list, raw] = await Promise.all([api.listAchievements(), AsyncStorage.getItem(key)]);
+        const [list, raw, knownRaw] = await Promise.all([
+          api.listAchievements(),
+          AsyncStorage.getItem(key),
+          AsyncStorage.getItem(knownKey),
+        ]);
         const earned = earnedKeys(list);
         const seen = raw ? new Set<string>(JSON.parse(raw)) : null;
+        const known = knownRaw
+          ? new Set<string>(JSON.parse(knownRaw))
+          : new Set(list.filter((a) => FIRST_CATEGORIES.includes(a.category)).map((a) => a.id));
+        await AsyncStorage.setItem(knownKey, JSON.stringify(list.map((a) => a.id)));
         const fresh = seen ? earned.filter((k) => !seen.has(k)) : earned;
         if (fresh.length === 0) return;
         await AsyncStorage.setItem(key, JSON.stringify([...(seen ?? []), ...fresh]));
         if (!seen) return;
         const found = list.flatMap((achievement) => {
+          if (!known.has(achievement.id)) return [];
           const tiers = achievement.tiers.map((_, i) => i).filter((i) => fresh.includes(tierKey(achievement, i)));
           return tiers.length > 0 ? [{ achievement, tier: Math.max(...tiers) }] : [];
         });
         setUnlocked((u) => [...u, ...found]);
+      })
+      .catch(() => {})
+      // The level on its own, so a server without it still celebrates achievements.
+      .then(async () => {
+        const [stats, raw] = await Promise.all([api.lifetimeStats(localDate()), AsyncStorage.getItem(levelKey)]);
+        const level = stats.level;
+        const shown = raw ? Number(raw) : null;
+        if (shown === level.level) return;
+        await AsyncStorage.setItem(levelKey, String(level.level));
+        if (shown !== null && level.level > shown) setLevelUp(level);
       })
       .catch(() => {});
   }, [api, serverUrl]);
@@ -63,8 +94,11 @@ export function AchievementsProvider({ children }: { children: ReactNode }) {
     if (loaded) check();
   }, [loaded, check]);
 
-  const close = useCallback(() => setUnlocked([]), []);
-  const shown = unlocked.length > 0;
+  const close = useCallback(() => {
+    setUnlocked([]);
+    setLevelUp(null);
+  }, []);
+  const shown = unlocked.length > 0 || levelUp !== null;
 
   // Android's back button closes it, as it would a modal.
   useEffect(() => {
@@ -91,10 +125,25 @@ export function AchievementsProvider({ children }: { children: ReactNode }) {
           accessibilityViewIsModal
           aria-modal>
           <Card style={styles.sheet}>
-            <ThemedText style={styles.trophy}>🏆</ThemedText>
+            <ThemedText style={styles.trophy}>{unlocked.length > 0 ? '🏆' : '⭐'}</ThemedText>
             <ThemedText type="subtitle" style={styles.center}>
-              {unlocked.length === 1 ? 'Achievement unlocked' : 'Achievements unlocked'}
+              {unlocked.length === 0
+                ? 'Level up!'
+                : unlocked.length === 1
+                  ? 'Achievement unlocked'
+                  : 'Achievements unlocked'}
             </ThemedText>
+            {levelUp && (
+              <View style={styles.row}>
+                <ThemedText style={styles.medal}>⭐</ThemedText>
+                <View style={{ flex: 1 }}>
+                  <ThemedText type="smallBold">Level {levelUp.level}</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {levelUp.title}
+                  </ThemedText>
+                </View>
+              </View>
+            )}
             {unlocked.map(({ achievement: a, tier }) => {
               const detail = tierDetail(a, a.tiers[tier]);
               return (

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -257,5 +258,80 @@ func TestListAchievements_StrengthEarnedAtTheRatioShown(t *testing.T) {
 	}
 	if want := []string{"2026-11-23", "", "", ""}; !equalDates(earned(squat), want) {
 		t.Errorf("expected novice earned on 2026-11-23, got %v", earned(squat))
+	}
+}
+
+func TestListAchievements_VolumeAddsUpEveryWorkout(t *testing.T) {
+	s := newTestStore(t)
+	// 5 × 5 × 200 kg = 5 t each: 10 t on the second workout.
+	seedWorkout(t, s, "2026-01-05", []Exercise{{Name: "Deadlift", Sets: sets(5, 200, 5)}})
+	id := seedWorkout(t, s, "2026-01-08", []Exercise{{Name: "Deadlift", Sets: sets(5, 200, 5)}})
+	seedCardio(t, s,
+		cardio(ActivityRunning, "2026-02-01", 60000, 21600),
+		cardio(ActivityRunning, "2026-02-08", 45000, 16200),
+	)
+	list := listAchievements(t, s)
+
+	lifted := achievement(t, list, "volume-lifting")
+	if want := []string{"2026-01-08", "", "", ""}; !equalDates(earned(lifted), want) {
+		t.Errorf("expected 10 t lifted on %v, got %v", want, earned(lifted))
+	}
+	if lifted.Tiers[0].WorkoutID != id || lifted.Best == nil || *lifted.Best != 10000 {
+		t.Errorf("expected 10 t earned by workout %d, got %+v", id, lifted)
+	}
+	run := achievement(t, list, "volume-running")
+	if want := []string{"2026-02-08", "", "", ""}; !equalDates(earned(run), want) {
+		t.Errorf("expected 100 km run on %v, got %v", want, earned(run))
+	}
+	if run.Category != AchievementVolume || run.Activity != ActivityRunning {
+		t.Errorf("expected a running volume achievement, got %+v", run)
+	}
+}
+
+func TestListAchievements_SessionsCountLiftingAndCardio(t *testing.T) {
+	s := newTestStore(t)
+	for day := 1; day <= 5; day++ {
+		seedWorkout(t, s, fmt.Sprintf("2026-03-%02d", day), []Exercise{{Name: "Squat", Sets: sets(1, 100, 5)}})
+		seedCardio(t, s, cardio(ActivityWalking, fmt.Sprintf("2026-04-%02d", day), 3000, 1800))
+	}
+	sessions := achievement(t, listAchievements(t, s), "sessions")
+	if want := []string{"2026-04-05", "", "", "", ""}; !equalDates(earned(sessions), want) {
+		t.Errorf("expected 10 workouts on %v, got %v", want, earned(sessions))
+	}
+	if sessions.Best == nil || *sessions.Best != 10 {
+		t.Errorf("expected 10 workouts, got %v", sessions.Best)
+	}
+}
+
+func TestListAchievements_DietStreak(t *testing.T) {
+	s := newTestStore(t)
+	// Six days kept to, a slip, then seven in a row.
+	for day := 1; day <= 14; day++ {
+		if err := s.SaveDietDay(DietDay{Date: fmt.Sprintf("2026-05-%02d", day), Adhered: day != 7}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	diet := achievement(t, listAchievements(t, s), "diet-streak")
+	if want := []string{"2026-05-14", "", ""}; !equalDates(earned(diet), want) {
+		t.Errorf("expected a 7-day streak on %v, got %v", want, earned(diet))
+	}
+	if diet.Best == nil || *diet.Best != 7 {
+		t.Errorf("expected a longest streak of 7, got %v", diet.Best)
+	}
+}
+
+func TestListAchievements_BestRemembersWhenItWasSet(t *testing.T) {
+	s := newTestStore(t)
+	seedCardio(t, s,
+		cardio(ActivityRunning, "2026-03-01", 5000, 1700),
+		cardio(ActivityRunning, "2026-03-08", 5000, 1500),
+		cardio(ActivityRunning, "2026-03-15", 5000, 1600),
+	)
+	fiveK := achievement(t, listAchievements(t, s), "pace-running-5000")
+	if fiveK.BestOn != "2026-03-08" || fiveK.BestWorkoutID == 0 {
+		t.Errorf("expected the best set on 2026-03-08, got %+v", fiveK)
+	}
+	if fiveK.improvements != 1 {
+		t.Errorf("expected one improvement on the first time, got %d", fiveK.improvements)
 	}
 }

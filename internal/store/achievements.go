@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // distanceTolerance is the share of a distance a workout may fall short by
@@ -56,10 +57,32 @@ var triathlonTierNames = map[string]string{
 	TriathlonFull:    "Ironman",
 }
 
-// ListAchievements works out every achievement from the logged workouts and
-// bodyweight: pace over set distances (the fastest stretch of any workout),
-// the longest workouts, triathlons and strength levels for bodyweight. Each
-// tier is earned on the first day its target was met.
+// liftedTargets are the kg to lift in all, set after set.
+var liftedTargets = []float64{10_000, 100_000, 500_000, 1_000_000}
+
+// volumeLadders are the metres to cover in all per activity.
+var volumeLadders = []struct {
+	activity string
+	title    string
+	targets  []float64
+}{
+	{ActivityRunning, "Total running", []float64{100_000, 500_000, 1_000_000, 2_500_000}},
+	{ActivityCycling, "Total cycling", []float64{500_000, 2_500_000, 5_000_000, 10_000_000}},
+	{ActivitySwimming, "Total swimming", []float64{10_000, 50_000, 100_000, 250_000}},
+}
+
+// sessionTargets are the workouts to log, lifting and cardio together.
+var sessionTargets = []float64{10, 50, 100, 250, 500}
+
+// dietStreakTargets are the days in a row to keep to the diet.
+var dietStreakTargets = []float64{7, 30, 90}
+
+// ListAchievements works out every achievement from the logged workouts,
+// bodyweight and diet: pace over set distances (the fastest stretch of any
+// workout), the longest workouts, triathlons, strength levels for
+// bodyweight, the weight lifted and distance covered in all, workouts
+// logged and diet streaks. Each tier is earned on the first day its target
+// was met.
 func (s *Store) ListAchievements() ([]Achievement, error) {
 	cardio, err := s.cardioWithSamples()
 	if err != nil {
@@ -85,6 +108,20 @@ func (s *Store) ListAchievements() ([]Achievement, error) {
 	for _, standard := range strengthStandards {
 		list = append(list, strengthAchievement(sets, bodyweight, standard.exercise, standard.ratios))
 	}
+	list = append(list, liftedAchievement(sets))
+	for _, ladder := range volumeLadders {
+		list = append(list, cardioVolumeAchievement(cardio, ladder.activity, ladder.title, ladder.targets))
+	}
+	sessions, err := s.sessionDates()
+	if err != nil {
+		return nil, err
+	}
+	list = append(list, sessionsAchievement(sessions))
+	diet, err := s.ListDietDays("", "")
+	if err != nil {
+		return nil, err
+	}
+	list = append(list, dietAchievement(diet))
 	return list, nil
 }
 
@@ -138,7 +175,7 @@ func paceAchievement(cardio []CardioWorkout, activity string, metres float64, na
 			continue
 		}
 		if a.Best == nil || seconds < *a.Best {
-			a.Best = &seconds
+			a.setBest(seconds, w.Date, w.ID)
 		}
 		for i := range a.Tiers {
 			if a.Tiers[i].EarnedOn == "" && seconds < a.Tiers[i].Target {
@@ -207,7 +244,7 @@ func distanceAchievement(cardio []CardioWorkout, activity, title string, tiers [
 			continue
 		}
 		if a.Best == nil || distance > *a.Best {
-			a.Best = &distance
+			a.setBest(distance, w.Date, w.ID)
 		}
 		for i := range a.Tiers {
 			if a.Tiers[i].EarnedOn == "" && distance >= a.Tiers[i].Target*(1-distanceTolerance) {
@@ -282,7 +319,7 @@ func strengthAchievement(sets []insightSet, bodyweight []BodyweightEntry, exerci
 		weight := bodyweight[entry].Weight
 		ratio := round(oneRM/weight, 2)
 		if a.Best == nil || ratio > *a.Best {
-			a.Best = &ratio
+			a.setBest(ratio, set.date, set.workoutID)
 		}
 		for i := range a.Tiers {
 			if a.Tiers[i].EarnedOn == "" && reachesRatio(oneRM, weight, a.Tiers[i].Target) {
@@ -291,6 +328,15 @@ func strengthAchievement(sets []insightSet, bodyweight []BodyweightEntry, exerci
 		}
 	}
 	return a
+}
+
+// setBest makes value the best, set on date by workoutID, counting an
+// improvement when it beats an earlier best.
+func (a *Achievement) setBest(value float64, date string, workoutID int) {
+	if a.Best != nil {
+		a.improvements++
+	}
+	a.Best, a.BestOn, a.BestWorkoutID = &value, date, workoutID
 }
 
 // slug lowercases s and joins its words with dashes, for IDs.
@@ -303,4 +349,111 @@ func capitalize(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// tieredAchievement has a tier per target, to reach in Best.
+func tieredAchievement(id, category, title, activity string, targets []float64) Achievement {
+	a := Achievement{ID: id, Category: category, Title: title, Activity: activity, Tiers: make([]AchievementTier, len(targets))}
+	for i, target := range targets {
+		a.Tiers[i].Target = target
+	}
+	return a
+}
+
+// reach sets Best to total, earning the tiers it reaches on date by
+// workoutID (0 for none).
+func (a *Achievement) reach(total float64, date string, workoutID int) {
+	a.Best = &total
+	for i := range a.Tiers {
+		if a.Tiers[i].EarnedOn == "" && total >= a.Tiers[i].Target {
+			a.Tiers[i].EarnedOn, a.Tiers[i].WorkoutID = date, workoutID
+		}
+	}
+}
+
+// liftedAchievement adds up the kg lifted, set after set.
+func liftedAchievement(sets []insightSet) Achievement {
+	a := tieredAchievement("volume-lifting", AchievementVolume, "Weight lifted", "", liftedTargets)
+	total := 0.0
+	for _, set := range sets {
+		if volume := set.Weight * float64(set.Reps); volume > 0 {
+			total += volume
+			a.reach(total, set.date, set.workoutID)
+		}
+	}
+	return a
+}
+
+// cardioVolumeAchievement adds up the metres covered in an activity.
+func cardioVolumeAchievement(cardio []CardioWorkout, activity, title string, targets []float64) Achievement {
+	a := tieredAchievement("volume-"+activity, AchievementVolume, title, activity, targets)
+	total := 0.0
+	for _, w := range cardio {
+		if distance := deref(w.DistanceM); w.Activity == activity && distance > 0 {
+			total += distance
+			a.reach(total, w.Date, w.ID)
+		}
+	}
+	return a
+}
+
+// sessionsAchievement counts the workouts logged on dates, oldest first.
+func sessionsAchievement(dates []string) Achievement {
+	a := tieredAchievement("sessions", AchievementSessions, "Workouts logged", "", sessionTargets)
+	for i, date := range dates {
+		a.reach(float64(i+1), date, 0)
+	}
+	return a
+}
+
+// sessionDates are the dates of every lifting and cardio workout, oldest
+// first.
+func (s *Store) sessionDates() ([]string, error) {
+	rows, err := s.db.Query(`SELECT date FROM workouts UNION ALL SELECT date FROM cardio_workouts ORDER BY date`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dates []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, err
+		}
+		dates = append(dates, date)
+	}
+	return dates, rows.Err()
+}
+
+// dietAchievement earns a tier on the day a streak of days kept to reaches
+// it; Best is the longest streak. days are oldest first, and one not logged
+// breaks a streak.
+func dietAchievement(days []DietDay) Achievement {
+	a := tieredAchievement("diet-streak", AchievementDiet, "Diet streak", "", dietStreakTargets)
+	streak, longest := 0, 0
+	var last time.Time
+	for _, d := range days {
+		date, err := time.Parse(dateLayout, d.Date)
+		if err != nil || !d.Adhered {
+			streak = 0
+			continue
+		}
+		if streak > 0 && date.Sub(last) == 24*time.Hour {
+			streak++
+		} else {
+			streak = 1
+		}
+		last = date
+		longest = max(longest, streak)
+		for i := range a.Tiers {
+			if a.Tiers[i].EarnedOn == "" && float64(streak) >= a.Tiers[i].Target {
+				a.Tiers[i].EarnedOn = d.Date
+			}
+		}
+	}
+	if longest > 0 {
+		best := float64(longest)
+		a.Best = &best
+	}
+	return a
 }

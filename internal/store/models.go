@@ -328,21 +328,33 @@ const (
 	AchievementDistance  = "distance"
 	AchievementTriathlon = "triathlon"
 	AchievementStrength  = "strength"
+	AchievementVolume    = "volume"
+	AchievementSessions  = "sessions"
+	AchievementDiet      = "diet"
 )
 
 // Achievement is a badge earned in tiers, hardest last. Best is the best
 // result so far in the tiers' unit, or nil before any: the time (s) over
-// Distance for pace, metres for distance, and the estimated 1RM to
-// bodyweight ratio for strength. Triathlons have no best.
+// Distance for pace, metres for distance, the estimated 1RM to bodyweight
+// ratio for strength, the total kg lifted or metres covered for volume,
+// workouts logged for sessions and the longest streak in days for diet.
+// Triathlons have no best.
 type Achievement struct {
 	ID       string `json:"id"`
 	Category string `json:"category"`
 	Title    string `json:"title"`
-	// Activity is the cardio activity, or the lift for strength.
+	// Activity is the cardio activity, the lift for strength, and the
+	// cardio activity for volume, empty for the weight lifted.
 	Activity string            `json:"activity,omitempty"`
 	Distance float64           `json:"distance_m,omitempty"`
 	Best     *float64          `json:"best,omitempty"`
 	Tiers    []AchievementTier `json:"tiers"`
+	// BestOn and BestWorkoutID are when and by which workout the best was
+	// set, for pace, distance and strength.
+	BestOn        string `json:"best_on,omitempty"`
+	BestWorkoutID int    `json:"best_workout_id,omitempty"`
+	// improvements counts the times the best was beaten, for XP.
+	improvements int
 }
 
 // AchievementTier is one level of an Achievement: a time (s) to beat for

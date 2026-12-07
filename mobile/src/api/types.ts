@@ -435,12 +435,13 @@ export type TriathlonSummary = {
   weakest?: TriathlonLegKey;
 };
 
-export type AchievementCategory = 'pace' | 'distance' | 'triathlon' | 'strength';
+export type AchievementCategory = 'pace' | 'distance' | 'triathlon' | 'strength' | 'volume' | 'sessions' | 'diet';
 
 /**
  * One level of an achievement: a time (s) to beat for pace, metres to cover
  * for distance and triathlons (all legs together), a 1RM to bodyweight ratio
- * for strength.
+ * for strength, kg lifted or metres covered in all for volume, workouts
+ * logged for sessions and days in a row for diet.
  */
 export type AchievementTier = {
   /** Set for tiers with a name, such as race distances and strength levels. */
@@ -456,13 +457,78 @@ export type Achievement = {
   id: string;
   category: AchievementCategory;
   title: string;
-  /** The cardio activity, or the lift for strength. */
+  /** The cardio activity, the lift for strength; unset for the weight lifted. */
   activity?: string;
   /** The timed distance of a pace achievement. */
   distance_m?: number;
-  /** The best result so far in the tiers' unit; unset before any, and for triathlons. */
+  /** The best result (or total) so far in the tiers' unit; unset before any, and for triathlons. */
   best?: number;
+  /** When and by which workout the best was set, for pace, distance and strength. */
+  best_on?: string;
+  best_workout_id?: number;
   tiers: AchievementTier[];
+};
+
+/** Mirrors store.XPSource. */
+export type XPSource = {
+  key: 'workouts' | 'tiers' | 'records' | 'weeks';
+  count: number;
+  xp: number;
+};
+
+/** The level XP reaches: it starts at level_xp and the next at next_level_xp. */
+export type PlayerLevel = {
+  level: number;
+  title: string;
+  xp: number;
+  level_xp: number;
+  next_level_xp: number;
+  sources: XPSource[];
+};
+
+/** Mirrors store.ActivityTotal. */
+export type ActivityTotal = {
+  activity: CardioActivity;
+  workouts: number;
+  distance_m: number;
+  seconds: number;
+};
+
+/** Mirrors store.LifetimeTotals. */
+export type LifetimeTotals = {
+  workouts: number;
+  lifting_workouts: number;
+  cardio_workouts: number;
+  active_days: number;
+  cardio_seconds: number;
+  tonnage_kg: number;
+  sets: number;
+  reps: number;
+  /** Most distance first. */
+  activities: ActivityTotal[];
+  first_date?: string;
+};
+
+/**
+ * A best: the estimated 1RM (kg) of a lift, the time (s) over distance_m for
+ * pace, the longest distance (m) or the highest FTP (W).
+ */
+export type PersonalRecord = {
+  kind: 'lift' | 'pace' | 'distance' | 'ftp';
+  title: string;
+  activity?: string;
+  distance_m?: number;
+  value: number;
+  date: string;
+  /** A lifting workout for lifts, a cardio workout for pace and distance. */
+  workout_id?: number;
+};
+
+/** Mirrors store.LifetimeStats. */
+export type LifetimeStats = {
+  level: PlayerLevel;
+  totals: LifetimeTotals;
+  records: PersonalRecord[];
 };
 
 /** Whether the diet was kept to on a day. */

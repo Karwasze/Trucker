@@ -16,6 +16,7 @@ import type {
   FTP,
   HeartRateZones,
   Insights,
+  LifetimeStats,
   MuscleTarget,
   NewCardioWorkout,
   NewGoal,
@@ -151,6 +152,9 @@ export function createApi(baseUrl: string) {
 
     /** Every achievement with the tiers earned so far. */
     listAchievements: async () => (await request<Achievement[] | null>('/api/achievements')) ?? [],
+
+    /** Lifetime totals, records and the level they earn, as of `today`. */
+    lifetimeStats: (today: string) => request<LifetimeStats>(`/api/achievements/stats?date=${q(today)}`),
 
     /** Days with a swim, ride and run, newest first, all of them or those within `range`. */
     listTriathlons: async (range?: DateRange) =>

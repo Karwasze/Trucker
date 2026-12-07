@@ -11,6 +11,7 @@ export default function PlansLayout() {
       <Stack.Screen name="[id]" options={{ title: 'Plan', headerBackTitle: 'Training Plan' }} />
       <Stack.Screen name="goal" options={{ title: 'Goal', headerBackTitle: 'Training Plan' }} />
       <Stack.Screen name="goal-calendar" options={{ title: 'Goal', headerBackTitle: 'Training Plan' }} />
+      <Stack.Screen name="goal-preview" options={{ title: 'Plan', headerBackTitle: 'Goal' }} />
     </Stack>
   );
 }

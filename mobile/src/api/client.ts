@@ -10,6 +10,7 @@ import type {
   DietDay,
   DietInsights,
   Goal,
+  GoalPreview,
   GoalToday,
   ExerciseDB,
   FTP,
@@ -54,7 +55,8 @@ function insightsPath(base: string, date: string, from: string | null, planId: n
 export function createApi(baseUrl: string) {
   const root = baseUrl.replace(/\/+$/, '');
 
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  /** `readOnly` marks a POST that saves nothing, so it doesn't count as a data change. */
+  async function request<T>(path: string, init?: RequestInit, { readOnly = false } = {}): Promise<T> {
     if (!root) throw new ApiError('No server set. Add its URL in Settings.');
     let res: Response;
     try {
@@ -70,7 +72,7 @@ export function createApi(baseUrl: string) {
       throw new ApiError(text || `Request failed (${res.status})`, res.status);
     }
     const data = (await res.json()) as T;
-    if ((init?.method ?? 'GET') !== 'GET') dataChanged();
+    if ((init?.method ?? 'GET') !== 'GET' && !readOnly) dataChanged();
     return data;
   }
 
@@ -199,6 +201,15 @@ export function createApi(baseUrl: string) {
       withWarnings(
         await request<SavedGoal>(`/api/goals?date=${q(date)}`, { method: 'PUT', body: JSON.stringify(goal) })
       ),
+    /** What saving the goal as of `date` would change in its plan, saving nothing. */
+    previewGoal: async (goal: NewGoal, date: string) => {
+      const res = await request<GoalPreview>(
+        `/api/goals/preview?date=${q(date)}`,
+        { method: 'POST', body: JSON.stringify(goal) },
+        { readOnly: true }
+      );
+      return { warnings: res.warnings ?? [], weeks: res.weeks ?? [] };
+    },
     deleteGoal: (id: number) => request<{ success: boolean }>(`/api/goals?id=${id}`, { method: 'DELETE' }),
     /** A goal's sessions between from and to (inclusive), judged as of date. */
     goalSessions: async (id: number, date: string, from?: string, to?: string) => {

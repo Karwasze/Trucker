@@ -5,6 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import type { Goal, PlannedSession } from '@/api/types';
 import GoalCalendarScreen from '@/app/(tabs)/plans/goal-calendar';
 import GoalEditorScreen from '@/app/(tabs)/plans/goal';
+import GoalPreviewScreen from '@/app/(tabs)/plans/goal-preview';
 import { mockAlerts, mockServer, renderInApp, selectPlan, setNow, type Request } from '@/test-utils';
 
 const TODAY = '2026-10-18'; // A Sunday.
@@ -31,11 +32,16 @@ afterEach(() => jest.useRealTimers());
 describe('goal editor', () => {
   const editing = (id: string) => jest.mocked(useLocalSearchParams).mockReturnValue({ id });
 
-  test('a preset and a race date make a plan, then its calendar opens', async () => {
+  /** The goal the editor opened the preview with. */
+  const previewed = () => {
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/plans/goal-preview', params: { goal: expect.any(String) } });
+    const [href] = jest.mocked(router.push).mock.calls.at(-1)!;
+    return JSON.parse((href as unknown as { params: { goal: string } }).params.goal);
+  };
+
+  test('a preset and a race date open the preview of the plan, saving nothing', async () => {
     editing('new');
-    const requests = mockServer({
-      'POST /api/goals': ({ body }: Request) => ({ goal: { ...(body as object), id: 9 }, warnings: null }),
-    });
+    const requests = mockServer({});
     const user = userEvent.setup();
     await renderInApp(<GoalEditorScreen />);
     await user.press(screen.getByRole('button', { name: 'Half triathlon' }));
@@ -43,20 +49,44 @@ describe('goal editor', () => {
     expect(screen.getByLabelText('Bike (km)')).toHaveDisplayValue('90');
     await user.press(screen.getByRole('button', { name: '12 weeks' }));
     expect(screen.getByText('Sunday, 10 January 2027')).toBeOnTheScreen();
-    await user.press(screen.getByRole('button', { name: 'Create plan' }));
+    await user.press(screen.getByRole('button', { name: 'Preview plan' }));
 
-    const post = requests.find((r) => r.method === 'POST')!;
-    expect(post.query.get('date')).toBe(TODAY);
-    expect(post.body).toEqual({
+    expect(previewed()).toEqual({
       name: 'Half triathlon',
       race_date: '2027-01-10',
       swim_m: 1900,
       bike_m: 90000,
       run_m: 21097,
       weekdays: ['tuesday', 'thursday', 'saturday', 'sunday'],
+      double_days: [],
       long_day: 'sunday',
     });
-    expect(router.replace).toHaveBeenCalledWith({ pathname: '/plans/goal-calendar', params: { id: 9 } });
+    expect(requests).toHaveLength(0);
+  });
+
+  test('a triathlon picks days of two sessions among training days other than the long day', async () => {
+    editing('new');
+    mockServer({});
+    const user = userEvent.setup();
+    await renderInApp(<GoalEditorScreen />);
+    // A race of one sport has no double days.
+    await user.type(screen.getByLabelText('Run (km)'), '10');
+    expect(screen.queryByText('Two sessions on')).not.toBeOnTheScreen();
+
+    await user.press(screen.getByRole('button', { name: 'Half triathlon' }));
+    await user.press(screen.getByRole('button', { name: '12 weeks' }));
+    expect(screen.queryByRole('button', { name: 'Two sessions on Sunday' })).not.toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Two sessions on Monday' })).not.toBeOnTheScreen();
+    await user.press(screen.getByRole('button', { name: 'Two sessions on Tuesday' }));
+    await user.press(screen.getByRole('button', { name: 'Two sessions on Saturday' }));
+    // A day no longer trained on is dropped.
+    await user.press(screen.getAllByRole('button', { name: 'Sat' })[0]);
+    await user.press(screen.getByRole('button', { name: 'Preview plan' }));
+    expect(previewed()).toMatchObject({
+      weekdays: ['tuesday', 'thursday', 'sunday'],
+      double_days: ['tuesday'],
+      long_day: 'sunday',
+    });
   });
 
   test.each([
@@ -72,42 +102,32 @@ describe('goal editor', () => {
     await renderInApp(<GoalEditorScreen />);
     if (input.run) await user.type(screen.getByLabelText('Run (km)'), input.run);
     if (input.date) await user.type(screen.getByPlaceholderText('YYYY-MM-DD'), input.date);
-    await user.press(screen.getByRole('button', { name: 'Create plan' }));
+    await user.press(screen.getByRole('button', { name: 'Preview plan' }));
     expect(alerts.latest()).toMatchObject({ title: "Can't save goal", message: error });
     expect(requests).toHaveLength(0);
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   test('the long day moves to a training day when its day is dropped', async () => {
     editing('new');
-    const requests = mockServer({ 'POST /api/goals': { goal: { id: 1 }, warnings: [] } });
+    mockServer({});
     const user = userEvent.setup();
     await renderInApp(<GoalEditorScreen />);
     await user.type(screen.getByLabelText('Run (km)'), '10');
     await user.press(screen.getByRole('button', { name: '8 weeks' }));
     await user.press(screen.getAllByRole('button', { name: 'Sun' })[0]);
-    await user.press(screen.getByRole('button', { name: 'Create plan' }));
-    expect(requests[0].body).toMatchObject({ weekdays: ['tuesday', 'thursday', 'saturday'], long_day: 'saturday' });
+    await user.press(screen.getByRole('button', { name: 'Preview plan' }));
+    expect(previewed()).toMatchObject({ weekdays: ['tuesday', 'thursday', 'saturday'], long_day: 'saturday' });
   });
 
-  test('editing replans from today, showing the server’s warnings first', async () => {
+  test('editing previews the changes to the goal', async () => {
     editing('3');
-    const requests = mockServer({
-      'GET /api/goals': [marathon],
-      'PUT /api/goals': { goal: marathon, warnings: ['Only 25 weeks: the base phase is short.'] },
-    });
-    const alerts = mockAlerts();
+    mockServer({ 'GET /api/goals': [marathon] });
     const user = userEvent.setup();
     await renderInApp(<GoalEditorScreen />);
     expect(await screen.findByLabelText('Run (km)')).toHaveDisplayValue('42.195');
-    await user.press(screen.getByRole('button', { name: 'Save and replan' }));
-    expect(requests.find((r) => r.method === 'PUT')?.body).toMatchObject({ id: 3, run_m: 42195 });
-    expect(alerts.latest()).toMatchObject({
-      title: 'Plan created',
-      message: 'Only 25 weeks: the base phase is short.',
-    });
-    expect(router.replace).not.toHaveBeenCalled();
-    await alerts.press('OK');
-    expect(router.replace).toHaveBeenCalledWith({ pathname: '/plans/goal-calendar', params: { id: 3 } });
+    await user.press(screen.getByRole('button', { name: 'Preview changes' }));
+    expect(previewed()).toMatchObject({ id: 3, run_m: 42195 });
   });
 
   test('deleting returns to the plans list', async () => {
@@ -172,5 +192,135 @@ describe('goal calendar', () => {
     expect(screen.queryByText('✓ Distance 8 km (target 8 km)')).not.toBeOnTheScreen();
     await user.press(screen.getAllByText('🏃 Easy run 8 km')[0]);
     expect(screen.getByText('✓ Distance 8 km (target 8 km)')).toBeOnTheScreen();
+  });
+});
+
+describe('goal preview', () => {
+  const half = {
+    name: 'Half',
+    race_date: '2027-04-04',
+    swim_m: 1900,
+    bike_m: 90000,
+    run_m: 21097,
+    weekdays: ['monday', 'tuesday', 'thursday', 'saturday', 'sunday'],
+    double_days: ['tuesday'],
+    long_day: 'sunday',
+  };
+  const session = (
+    id: number,
+    date: string,
+    activity: PlannedSession['activity'],
+    description: string,
+    time_of_day?: PlannedSession['time_of_day']
+  ): PlannedSession => ({
+    id,
+    goal_id: 3,
+    date,
+    activity,
+    kind: 'easy',
+    phase: 'base',
+    intensity: 'Z2',
+    description,
+    time_of_day,
+  });
+  const previewing = (goal: object) =>
+    jest.mocked(useLocalSearchParams).mockReturnValue({ goal: JSON.stringify(goal) });
+
+  test('an edit shows the weeks it changes, and applying saves it and opens the calendar', async () => {
+    previewing({ ...half, id: 3 });
+    const requests = mockServer({
+      'POST /api/goals/preview': {
+        warnings: ['Only 5 weeks to race day.'],
+        weeks: [
+          {
+            monday: '2026-10-19',
+            phase: 'base',
+            before: 5,
+            after: 6,
+            added: [
+              session(1, '2026-10-20', 'running', 'Long run 8 km · zone 2', 'morning'),
+              session(2, '2026-10-20', 'swimming', 'Easy swim 600 m · zone 2', 'afternoon'),
+            ],
+            removed: [session(3, '2026-10-20', 'running', 'Long run 7 km · zone 2')],
+          },
+        ],
+      },
+      'PUT /api/goals': ({ body }: Request) => ({ goal: body, warnings: [] }),
+    });
+    const user = userEvent.setup();
+    await renderInApp(<GoalPreviewScreen />);
+
+    expect(await screen.findByText('⚠️ Only 5 weeks to race day.')).toBeOnTheScreen();
+    const preview = requests.find((r) => r.path === '/api/goals/preview')!;
+    expect(preview.query.get('date')).toBe(TODAY);
+    expect(preview.body).toEqual({ ...half, id: 3 });
+    expect(requests.some((r) => r.method === 'PUT')).toBe(false);
+
+    expect(screen.getByText('Week of 19 Oct · Base')).toBeOnTheScreen();
+    expect(screen.getByText('5 → 6 sessions')).toBeOnTheScreen();
+    expect(screen.getByText('🏃 Morning · Long run 8 km · zone 2')).toBeOnTheScreen();
+    expect(screen.getByText('🏊 Afternoon · Easy swim 600 m · zone 2')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Removed: Long run 7 km · zone 2')).toBeOnTheScreen();
+
+    await user.press(screen.getByRole('button', { name: 'Apply changes' }));
+    const put = requests.find((r) => r.method === 'PUT')!;
+    expect(put.body).toEqual({ ...half, id: 3 });
+    expect(router.dismissTo).toHaveBeenCalledWith('/plans');
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/plans/goal-calendar', params: { id: 3 } });
+  });
+
+  test('a new goal shows its whole plan, created only once applied', async () => {
+    previewing(half);
+    const requests = mockServer({
+      'POST /api/goals/preview': {
+        warnings: [],
+        weeks: [
+          {
+            monday: '2026-10-19',
+            phase: 'base',
+            before: 0,
+            after: 1,
+            added: [session(1, '2026-10-20', 'running', 'Easy run 5 km · zone 2')],
+            removed: [],
+          },
+        ],
+      },
+      'POST /api/goals': ({ body }: Request) => ({ goal: { ...(body as object), id: 9 }, warnings: [] }),
+    });
+    const user = userEvent.setup();
+    await renderInApp(<GoalPreviewScreen />);
+    expect(await screen.findByText('1 session')).toBeOnTheScreen();
+    expect(screen.getByText('🏃 Easy run 5 km · zone 2')).toBeOnTheScreen();
+    expect(requests.filter((r) => r.path === '/api/goals')).toHaveLength(0);
+
+    await user.press(screen.getByRole('button', { name: 'Create plan' }));
+    expect(requests.find((r) => r.path === '/api/goals')?.body).toEqual(half);
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/plans/goal-calendar', params: { id: 9 } });
+  });
+
+  test('an edit changing nothing says so; back returns to the editor', async () => {
+    previewing({ ...half, id: 3 });
+    mockServer({ 'POST /api/goals/preview': { warnings: [], weeks: [] } });
+    const user = userEvent.setup();
+    await renderInApp(<GoalPreviewScreen />);
+    expect(await screen.findByText('Nothing in the plan changes.')).toBeOnTheScreen();
+    await user.press(screen.getByRole('button', { name: 'Back' }));
+    expect(router.back).toHaveBeenCalled();
+  });
+
+  test('a failed save stays on the preview', async () => {
+    previewing({ ...half, id: 3 });
+    mockServer({
+      'POST /api/goals/preview': { warnings: [], weeks: [] },
+      'PUT /api/goals': () => {
+        throw new Error('Database error');
+      },
+    });
+    const alerts = mockAlerts();
+    const user = userEvent.setup();
+    await renderInApp(<GoalPreviewScreen />);
+    await user.press(await screen.findByRole('button', { name: 'Apply changes' }));
+    expect(alerts.latest()).toMatchObject({ title: "Couldn't save goal" });
+    expect(router.push).not.toHaveBeenCalled();
   });
 });

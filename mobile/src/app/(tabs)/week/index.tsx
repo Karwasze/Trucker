@@ -6,7 +6,7 @@ import type { Exercise, PlannedSession, PlanToday, Workout } from '@/api/types';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Message, Screen } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
-import { SessionLink } from '@/goals/session-card';
+import { SessionLink, timeOfDayPrefix } from '@/goals/session-card';
 import { useQuery } from '@/hooks/use-query';
 import { useTheme } from '@/hooks/use-theme';
 import { useToday } from '@/hooks/use-today';
@@ -140,7 +140,10 @@ function WeekProgress({ done, planned }: { done: number; planned: number }) {
 /** What a day holds, in one line: its exercises, then each session. */
 function summarize(exercises: Exercise[], sessions: PlannedSession[]) {
   const parts = sessions.map((s) =>
-    [`${ACTIVITY_ICONS[s.activity]} ${s.description}`, s.workout && formatDuration(s.workout.duration_seconds)]
+    [
+      `${ACTIVITY_ICONS[s.activity]} ${timeOfDayPrefix(s)}${s.description}`,
+      s.workout && formatDuration(s.workout.duration_seconds),
+    ]
       .filter(Boolean)
       .join(' · ')
   );

@@ -724,3 +724,209 @@ func TestGeneratePlan_BricksEasyInBuild(t *testing.T) {
 		t.Errorf("expected bricks in build and peak, got %v", seen)
 	}
 }
+
+// halfTriDoubles is a half triathlon on five days, with a second session on
+// Tuesdays and Thursdays and the long ride on Sundays.
+func halfTriDoubles() Goal {
+	return Goal{
+		Name: "Half triathlon", StartDate: "2026-10-19", RaceDate: "2027-04-04",
+		SwimM: fp(1900), BikeM: fp(90000), RunM: fp(21097),
+		Weekdays:   []string{"monday", "tuesday", "thursday", "saturday", "sunday"},
+		DoubleDays: []string{"tuesday", "thursday"}, LongDay: "sunday",
+	}
+}
+
+func isHard(s PlannedSession) bool {
+	return s.Kind == KindLong || s.Kind == KindTempo || s.Kind == KindIntervals
+}
+
+func TestGeneratePlan_DoubleDays(t *testing.T) {
+	g := halfTriDoubles()
+	sessions := generate(t, generatorInput{Goal: g, From: day(g.StartDate)})
+
+	byDate := make(map[string][]PlannedSession)
+	var dates []string
+	for _, s := range sessions {
+		if _, ok := byDate[s.Date]; !ok {
+			dates = append(dates, s.Date)
+		}
+		byDate[s.Date] = append(byDate[s.Date], s)
+	}
+	doubled := make(map[string]int)
+	for _, date := range dates {
+		daySessions := byDate[date]
+		weekday := weekdayNames[isoWeekday(day(date).Weekday())-1]
+		monday := mondayOf(day(date)).Format(dateLayout)
+		if date == g.RaceDate || daySessions[0].Phase == PhaseRace {
+			continue
+		}
+		if !slices.Contains(g.DoubleDays, weekday) {
+			for _, s := range daySessions {
+				if s.TimeOfDay != "" {
+					t.Errorf("%s: expected no time of day on a single day, got %+v", date, s)
+				}
+			}
+			if len(daySessions) > 1 && daySessions[1].Kind != KindBrick {
+				t.Errorf("%s: expected one session a day outside double days and bricks, got %+v", date, daySessions)
+			}
+			continue
+		}
+		if len(daySessions) != 2 {
+			t.Errorf("%s: expected two sessions on a double day, got %+v", date, daySessions)
+			continue
+		}
+		doubled[monday]++
+		morning, afternoon := daySessions[0], daySessions[1]
+		if morning.TimeOfDay != TimeMorning || afternoon.TimeOfDay != TimeAfternoon {
+			t.Errorf("%s: expected morning then afternoon, got %q and %q", date, morning.TimeOfDay, afternoon.TimeOfDay)
+		}
+		if morning.Activity == afternoon.Activity {
+			t.Errorf("%s: expected two sports, got %s twice", date, morning.Activity)
+		}
+		if isHard(morning) && isHard(afternoon) {
+			t.Errorf("%s: expected at most one hard session, got %s and %s", date, morning.Kind, afternoon.Kind)
+		}
+		if isHard(afternoon) {
+			t.Errorf("%s: expected the hard session in the morning, got %+v", date, daySessions)
+		}
+		// The week's one-a-day swim and its extra swim each go with
+		// another sport.
+		if morning.Activity != ActivitySwimming && afternoon.Activity != ActivitySwimming {
+			t.Errorf("%s: expected a swim paired with another sport, got %s + %s", date, morning.Activity, afternoon.Activity)
+		}
+	}
+	// Both double days of every training week are doubled.
+	for _, w := range goalWeeks(g, Fitness{}) {
+		if w.phase == PhaseRace {
+			continue
+		}
+		if monday := w.monday.Format(dateLayout); doubled[monday] != 2 {
+			t.Errorf("week of %s (%s): expected 2 double days, got %d", monday, w.phase, doubled[monday])
+		}
+	}
+
+	// Seven sessions a week: five days and two doubles.
+	count := 0
+	for _, s := range sessions {
+		if mondayOf(day(s.Date)).Format(dateLayout) == "2026-10-19" {
+			count++
+		}
+	}
+	if count != 7 {
+		t.Errorf("expected 7 sessions in the first week, got %d", count)
+	}
+}
+
+func TestGeneratePlan_DoubleDaysAddVolume(t *testing.T) {
+	g := halfTriDoubles()
+	single := g
+	single.DoubleDays = nil
+	with := generate(t, generatorInput{Goal: g, From: day(g.StartDate)})
+	without := generate(t, generatorInput{Goal: single, From: day(g.StartDate)})
+
+	// The swims and rides got a session more a week, so more volume at the
+	// peak; the runs kept two.
+	peak := ""
+	for _, w := range goalWeeks(g, Fitness{}) {
+		if w.phase == PhasePeak && !w.recovery {
+			peak = w.monday.Format(dateLayout)
+		}
+	}
+	for _, activity := range []string{ActivitySwimming, ActivityCycling} {
+		_, more := weeklyVolume(with, activity)
+		_, less := weeklyVolume(without, activity)
+		if more[peak] <= less[peak] {
+			t.Errorf("%s: expected more volume at the peak with double days, got %v vs %v", activity, more[peak], less[peak])
+		}
+	}
+}
+
+func TestGeneratePlan_DoubleDayNeverTheLongRideDay(t *testing.T) {
+	// Starting on a Sunday after a Saturday long day, the long ride moves to
+	// Sunday, which stays single though it is a double day.
+	g := Goal{
+		Name: "Duathlon", StartDate: "2026-10-25", RaceDate: "2027-03-07",
+		BikeM: fp(40000), RunM: fp(10000),
+		Weekdays:   []string{"tuesday", "saturday", "sunday"},
+		DoubleDays: []string{"sunday"}, LongDay: "saturday",
+	}
+	sessions := generate(t, generatorInput{Goal: g, From: day(g.StartDate)})
+	var sunday []PlannedSession
+	for _, s := range sessions {
+		if s.Date == "2026-10-25" {
+			sunday = append(sunday, s)
+		}
+	}
+	if len(sunday) != 1 || sunday[0].Kind != KindLong || sunday[0].Activity != ActivityCycling || sunday[0].TimeOfDay != "" {
+		t.Errorf("expected only the long ride on Sunday, got %+v", sunday)
+	}
+}
+
+func TestPairDoubles(t *testing.T) {
+	tue, thu := day("2026-10-20"), day("2026-10-22")
+	placed := func(activity, kind, date string) PlannedSession {
+		s := newSession(activity, kind, PhaseBuild, roundDistance(activity, 0))
+		s.Date = date
+		return s
+	}
+	extra := func(activity string) PlannedSession {
+		return newSession(activity, KindEasy, PhaseBuild, roundDistance(activity, 0))
+	}
+	byDay := func(sessions []PlannedSession) map[string][]string {
+		got := make(map[string][]string)
+		for _, s := range sessions {
+			got[s.Date] = append(got[s.Date], s.TimeOfDay+" "+s.Activity)
+		}
+		return got
+	}
+
+	// Each extra goes where its sport isn't: the swim can only go with the
+	// run, so the ride goes with the swim.
+	got := byDay(pairDoubles(
+		[]PlannedSession{placed(ActivityRunning, KindTempo, "2026-10-20"), placed(ActivitySwimming, KindEasy, "2026-10-22")},
+		[]PlannedSession{extra(ActivityCycling), extra(ActivitySwimming)},
+		[]time.Time{tue, thu}, "",
+	))
+	if want := map[string][]string{
+		"2026-10-20": {"morning running", "afternoon swimming"},
+		"2026-10-22": {"morning cycling", "afternoon swimming"},
+	}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+
+	// A swim goes with another sport first.
+	got = byDay(pairDoubles(
+		[]PlannedSession{placed(ActivityRunning, KindEasy, "2026-10-20"), placed(ActivitySwimming, KindEasy, "2026-10-22")},
+		[]PlannedSession{extra(ActivityCycling)},
+		[]time.Time{tue, thu}, "",
+	))
+	if len(got["2026-10-22"]) != 2 || len(got["2026-10-20"]) != 1 {
+		t.Errorf("expected the ride paired with the swim, got %v", got)
+	}
+
+	// Nothing fits: the extra run is dropped and the days stay single, as
+	// is the long ride's day.
+	got = byDay(pairDoubles(
+		[]PlannedSession{placed(ActivityRunning, KindEasy, "2026-10-20"), placed(ActivityCycling, KindLong, "2026-10-22")},
+		[]PlannedSession{extra(ActivityRunning), extra(ActivitySwimming)},
+		[]time.Time{tue, thu}, "2026-10-22",
+	))
+	if want := map[string][]string{
+		"2026-10-20": {"morning running", "afternoon swimming"},
+		"2026-10-22": {" cycling"},
+	}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+
+	// Two hard sessions never share a day.
+	hard := extra(ActivityCycling)
+	hard.Kind = KindTempo
+	got = byDay(pairDoubles(
+		[]PlannedSession{placed(ActivityRunning, KindIntervals, "2026-10-20")},
+		[]PlannedSession{hard},
+		[]time.Time{tue}, "",
+	))
+	if len(got["2026-10-20"]) != 1 {
+		t.Errorf("expected the tempo ride dropped, got %v", got)
+	}
+}

@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import type { PlannedSession, VerdictStatus } from '@/api/types';
+import type { PlannedSession, TimeOfDay, VerdictStatus } from '@/api/types';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing, type ThemeColor } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -31,6 +31,12 @@ export function VerdictBadge({ status }: { status: VerdictStatus }) {
   );
 }
 
+const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = { morning: 'Morning', afternoon: 'Afternoon' };
+
+/** "Morning · " before a session on a day of two, else nothing. */
+export const timeOfDayPrefix = (s: Pick<PlannedSession, 'time_of_day'>) =>
+  s.time_of_day ? `${TIME_OF_DAY_LABELS[s.time_of_day]} · ` : '';
+
 /**
  * A session's description split into its name, like "Easy run 8 km", and
  * the target after it, like " · zone 2", which starts at the first " · ",
@@ -59,7 +65,8 @@ export function SessionDetails({ session: s, compact }: { session: PlannedSessio
     <View style={{ gap: 2 }}>
       <View style={styles.row}>
         <ThemedText style={{ flex: 1, fontWeight: 600 }}>
-          {ACTIVITY_ICONS[s.activity]} {name}
+          {ACTIVITY_ICONS[s.activity]} {timeOfDayPrefix(s)}
+          {name}
           {details && (
             <ThemedText themeColor="textSecondary" style={{ fontWeight: 400 }}>
               {details}

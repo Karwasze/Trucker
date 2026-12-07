@@ -102,6 +102,41 @@ func (h *Handlers) GoalsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GoalPreviewAPI returns what saving a goal (POST, the body of a POST or PUT
+// to GoalsAPI) as of ?date= would do to its plan, without saving it: the
+// weeks it changes, all of them for a goal without an ID.
+func (h *Handlers) GoalPreviewAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	today, ok := requestDate(w, r)
+	if !ok {
+		return
+	}
+	var goal store.Goal
+	if err := json.NewDecoder(r.Body).Decode(&goal); err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
+	if err := store.ValidateGoal(goal, today); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	preview, err := h.store.PreviewGoal(goal, today)
+	if errors.Is(err, store.ErrGoalNotFound) {
+		http.Error(w, "Goal not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		log.Printf("Error previewing goal: %v", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(preview)
+}
+
 // GoalSessionsAPI returns a goal's sessions (GET ?id=, optionally &from=
 // and &to=), judged as of ?date=.
 func (h *Handlers) GoalSessionsAPI(w http.ResponseWriter, r *http.Request) {

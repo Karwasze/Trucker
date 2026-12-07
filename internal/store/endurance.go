@@ -267,16 +267,21 @@ func generatePlan(in generatorInput) ([]PlannedSession, []string) {
 		warnings = append(warnings, fmt.Sprintf(
 			"Only %d weeks to race day: the plan is compressed. %d weeks or more works better.", remaining, minPlanWeeks))
 	}
-	if days := len(g.Weekdays); days < len(legs) {
+	perWeek := weeklySessions(g)
+	sessionsLabel := fmt.Sprintf("%d training days", perWeek)
+	if len(g.DoubleDays) > 0 {
+		sessionsLabel = fmt.Sprintf("%d sessions a week", perWeek)
+	}
+	if perWeek < len(legs) {
 		warnings = append(warnings, fmt.Sprintf(
-			"%d training days can't fit all %d disciplines every week.", days, len(legs)))
-	} else if days == len(legs) && len(legs) > 1 && taperWeeks(g, in.Fitness) == 2 {
+			"%s can't fit all %d disciplines every week.", sessionsLabel, len(legs)))
+	} else if perWeek == len(legs) && len(legs) > 1 && taperWeeks(g, in.Fitness) == 2 {
 		warnings = append(warnings, fmt.Sprintf(
-			"%d training days give one session a sport each week: light for a race this long. 5 or 6 days works better.", days))
+			"%s give one session a sport each week: light for a race this long. 5 or 6 days works better.", sessionsLabel))
 	}
 
 	// Volume is sized for a full week of sessions.
-	full := sessionCounts(legs, len(g.Weekdays))
+	full := sessionCounts(legs, perWeek)
 	steps := growthSteps(weeks, from, in.PrevLevel != nil && !in.Hold)
 	peak := make(map[string]float64)
 	level := make(map[string]float64)
@@ -315,17 +320,20 @@ func generatePlan(in generatorInput) ([]PlannedSession, []string) {
 				level[activity] = math.Min(level[activity]*growth[activity], peak[activity])
 			}
 		}
-		var days []time.Time
+		var days, doubles []time.Time
 		for d := range 7 {
 			day := week.monday.AddDate(0, 0, d)
 			if !day.Before(from) && day.Before(race) && slices.Contains(g.Weekdays, weekdayNames[d]) {
 				days = append(days, day)
+				if slices.Contains(g.DoubleDays, weekdayNames[d]) {
+					doubles = append(doubles, day)
+				}
 			}
 		}
 		if week.phase == PhaseRace {
 			sessions = append(sessions, raceWeek(g, days, race)...)
 		} else {
-			sessions = append(sessions, trainingWeek(g, in.Fitness, week, level, days)...)
+			sessions = append(sessions, trainingWeek(g, in.Fitness, week, level, days, doubles)...)
 		}
 		first = false
 	}
@@ -372,6 +380,12 @@ func weekIndex(weeks []planWeek, day time.Time) int {
 	return len(weeks)
 }
 
+// weeklySessions is how many sessions a full week of the goal holds: one a
+// training day and another on each double day.
+func weeklySessions(g Goal) int {
+	return len(g.Weekdays) + len(g.DoubleDays)
+}
+
 // sessionCounts spreads the training days over the disciplines: one each
 // (as far as the days go), then the rest in extraSessionOrder.
 func sessionCounts(legs []string, days int) map[string]int {
@@ -384,20 +398,24 @@ func sessionCounts(legs []string, days int) map[string]int {
 }
 
 // trainingWeek plans a week before race week on days, from each
-// discipline's weekly level.
-func trainingWeek(g Goal, f Fitness, week planWeek, level map[string]float64, days []time.Time) []PlannedSession {
+// discipline's weekly level. The days get a session each, planned as
+// without double days; each of the doubles (some of days) may then get an
+// easy session more of the sports the extra sessions go to, as
+// sessionCounts hands them out (see pairDoubles).
+func trainingWeek(g Goal, f Fitness, week planWeek, level map[string]float64, days, doubles []time.Time) []PlannedSession {
 	if len(days) == 0 {
 		return nil
 	}
 	legs := g.legs()
 	counts := sessionCounts(legs, len(days))
-	full := sessionCounts(legs, len(g.Weekdays))
+	withDoubles := sessionCounts(legs, len(days)+len(doubles))
+	full := sessionCounts(legs, weeklySessions(g))
 	triathlon := len(legs) > 1
 
-	var planned []PlannedSession
+	var planned, extras []PlannedSession
 	for _, activity := range legs {
 		n := counts[activity]
-		if n == 0 {
+		if withDoubles[activity] == 0 {
 			continue
 		}
 		volume := level[activity]
@@ -438,6 +456,12 @@ func trainingWeek(g Goal, f Fitness, week planWeek, level map[string]float64, da
 		case activity == ActivitySwimming && week.phase == PhaseBase:
 			easyKind = KindTechnique
 		}
+		for range withDoubles[activity] - n {
+			extras = append(extras, newSession(activity, easyKind, week.phase, roundDistance(activity, other)))
+		}
+		if n == 0 {
+			continue
+		}
 		longSession := newSession(activity, KindLong, week.phase, roundDistance(activity, long))
 		// A lone weekly session carries the phase's quality as a block.
 		if n == 1 && !week.recovery {
@@ -462,7 +486,22 @@ func trainingWeek(g Goal, f Fitness, week planWeek, level map[string]float64, da
 			primary = legs[len(legs)-1]
 		}
 	}
-	sessions := assignDays(planned, days, primary, longDayIndex(g))
+	// Swims lean to double days, to pair them with a ride or run, as far as
+	// the extra swims leave double days without a swim.
+	swimDoubles := len(doubles)
+	for _, e := range extras {
+		if e.Activity == ActivitySwimming {
+			swimDoubles--
+		}
+	}
+	sessions := assignDays(planned, days, primary, longDayIndex(g), doubles, swimDoubles)
+	longDate := ""
+	for _, s := range sessions {
+		if s.Activity == primary && s.Kind == KindLong {
+			longDate = s.Date
+		}
+	}
+	sessions = pairDoubles(sessions, extras, doubles, longDate)
 
 	// A triathlon's brick: a short run straight off the long ride.
 	if triathlon && slices.Contains(legs, ActivityRunning) && slices.Contains(legs, ActivityCycling) &&
@@ -484,8 +523,131 @@ func trainingWeek(g Goal, f Fitness, week planWeek, level map[string]float64, da
 			}
 		}
 	}
-	slices.SortStableFunc(sessions, func(a, b PlannedSession) int { return strings.Compare(a.Date, b.Date) })
+	sortSessions(sessions)
 	return sessions
+}
+
+// sortSessions sorts sessions by date, a day's morning session before its
+// afternoon one, keeping the order of the rest.
+func sortSessions(sessions []PlannedSession) {
+	afternoon := func(s PlannedSession) int {
+		if s.TimeOfDay == TimeAfternoon {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(sessions, func(a, b PlannedSession) int {
+		if c := strings.Compare(a.Date, b.Date); c != 0 {
+			return c
+		}
+		return afternoon(a) - afternoon(b)
+	})
+}
+
+// swimPairBonus outweighs any spacing (at most 7 days) in pairDoubles, to
+// pair a swim with a ride or run first: it costs the legs the least.
+const swimPairBonus = 10
+
+// pairDoubles puts extras on doubles, each day taking at most one, next to
+// the session placed there, and returns placed with them, sorted (see
+// sortSessions). An extra may share a day only with sessions of other sports,
+// with at most one long, tempo or intervals session between them, and never
+// longDate, the long ride's day. Of the pairings placing the most extras it
+// takes the one pairing the most swims with another sport, then spacing
+// each extra the furthest from its sport's other sessions. An extra that
+// fits nowhere is left out, its day staying single. The two sessions of a
+// doubled day are done in the morning, the hard one or else the longer, and
+// the afternoon.
+func pairDoubles(placed, extras []PlannedSession, doubles []time.Time, longDate string) []PlannedSession {
+	dates := make([]string, len(doubles))
+	for i, d := range doubles {
+		dates[i] = d.Format(dateLayout)
+	}
+	fits := func(s PlannedSession, date string) (float64, bool) {
+		if date == longDate {
+			return 0, false
+		}
+		score, gap := 0.0, 7.0
+		hard := isHardSession(s)
+		for _, p := range placed {
+			if p.Date == date {
+				if p.Activity == s.Activity || hard && isHardSession(p) {
+					return 0, false
+				}
+				hard = hard || isHardSession(p)
+				if p.Activity == ActivitySwimming || s.Activity == ActivitySwimming {
+					score = swimPairBonus
+				}
+			} else if p.Activity == s.Activity {
+				a, _ := time.Parse(dateLayout, p.Date)
+				b, _ := time.Parse(dateLayout, date)
+				gap = math.Min(gap, math.Abs(a.Sub(b).Hours()/24))
+			}
+		}
+		return score + gap, true
+	}
+
+	// Try every way to give each extra a day or none: there are at most six
+	// of each.
+	best, bestCount, bestScore := []int(nil), -1, math.Inf(-1)
+	choice := make([]int, len(extras))
+	used := make([]bool, len(dates))
+	var try func(i, count int, score float64)
+	try = func(i, count int, score float64) {
+		if i == len(extras) {
+			if count > bestCount || count == bestCount && score > bestScore {
+				best, bestCount, bestScore = slices.Clone(choice), count, score
+			}
+			return
+		}
+		for d, date := range dates {
+			if used[d] {
+				continue
+			}
+			if gain, ok := fits(extras[i], date); ok {
+				used[d], choice[i] = true, d
+				try(i+1, count+1, score+gain)
+				used[d] = false
+			}
+		}
+		choice[i] = -1
+		try(i+1, count, score)
+	}
+	try(0, 0, 0)
+
+	sessions := slices.Clone(placed)
+	for i, d := range best {
+		if d < 0 {
+			continue
+		}
+		extra := extras[i]
+		extra.Date = dates[d]
+		for j := range sessions {
+			if sessions[j].Date != extra.Date {
+				continue
+			}
+			first := isHardSession(sessions[j]) ||
+				!isHardSession(extra) && estimatedSeconds(sessions[j]) >= estimatedSeconds(extra)
+			sessions[j].TimeOfDay, extra.TimeOfDay = TimeMorning, TimeAfternoon
+			if !first {
+				sessions[j].TimeOfDay, extra.TimeOfDay = TimeAfternoon, TimeMorning
+			}
+		}
+		sessions = append(sessions, extra)
+	}
+	sortSessions(sessions)
+	return sessions
+}
+
+// isHardSession is whether a session is long, tempo or intervals.
+func isHardSession(s PlannedSession) bool {
+	return s.Kind == KindLong || s.Kind == KindTempo || s.Kind == KindIntervals
+}
+
+// estimatedSeconds is roughly how long a session takes, at its sport's
+// default speed.
+func estimatedSeconds(s PlannedSession) float64 {
+	return deref(s.TargetDistanceM) / sports[s.Activity].defaultSpeed
 }
 
 // withQualityBlock adds the quality of a week's phase to a lone weekly
@@ -652,8 +814,10 @@ func longDayIndex(g Goal) int {
 // the long day (or the latest day without it), then the other long
 // sessions, quality sessions and easy sessions, each on the free day
 // furthest from the same discipline's sessions, preferring days not next to
-// the primary long session for quality, then the earliest.
-func assignDays(planned []PlannedSession, days []time.Time, primary string, longDay int) []PlannedSession {
+// the primary long session for quality, then the earliest. Up to
+// swimDoubles swims prefer the doubles by a day of that distance.
+func assignDays(planned []PlannedSession, days []time.Time, primary string, longDay int,
+	doubles []time.Time, swimDoubles int) []PlannedSession {
 	rank := func(s PlannedSession) int {
 		switch {
 		case s.Kind == KindLong && s.Activity == primary:
@@ -697,6 +861,9 @@ func assignDays(planned []PlannedSession, days []time.Time, primary string, long
 				if rank(s) == 2 && primaryDay >= 0 && math.Abs(days[i].Sub(days[primaryDay]).Hours()/24) <= 1 {
 					score -= 0.5
 				}
+				if s.Activity == ActivitySwimming && swimDoubles > 0 && slices.ContainsFunc(doubles, days[i].Equal) {
+					score++
+				}
 				if score > bestScore {
 					best, bestScore = i, score
 				}
@@ -706,6 +873,9 @@ func assignDays(planned []PlannedSession, days []time.Time, primary string, long
 			continue
 		}
 		used[best] = true
+		if s.Activity == ActivitySwimming && slices.ContainsFunc(doubles, days[best].Equal) {
+			swimDoubles--
+		}
 		if rank(s) == 0 {
 			primaryDay = best
 		}

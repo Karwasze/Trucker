@@ -21,6 +21,8 @@ type EditGoal = {
   bike: string;
   run: string;
   weekdays: Weekday[];
+  /** Kept as picked; only training days other than the long day are sent. */
+  doubleDays: Weekday[];
   longDay: Weekday;
 };
 
@@ -31,6 +33,7 @@ const blank: EditGoal = {
   bike: '',
   run: '',
   weekdays: ['tuesday', 'thursday', 'saturday', 'sunday'],
+  doubleDays: [],
   longDay: 'sunday',
 };
 
@@ -52,7 +55,6 @@ export default function GoalEditorScreen() {
   const { api } = useSettings();
   const [edit, setEdit] = useState<EditGoal | null>(isNew ? blank : null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
 
   // Load once; refetching would overwrite unsaved edits.
   useEffect(() => {
@@ -69,6 +71,7 @@ export default function GoalEditorScreen() {
           bike: km(g.bike_m),
           run: km(g.run_m),
           weekdays: g.weekdays,
+          doubleDays: g.double_days ?? [],
           longDay: g.long_day,
         });
       })
@@ -83,6 +86,11 @@ export default function GoalEditorScreen() {
     );
   }
   const set = (patch: Partial<EditGoal>) => setEdit((e) => e && { ...e, ...patch });
+  // Two sessions a day are of two sports, so need a race of several.
+  const multiSport = [edit.swim, edit.bike, edit.run].filter(Boolean).length >= 2;
+  const longDay = edit.weekdays.includes(edit.longDay) ? edit.longDay : edit.weekdays.at(-1);
+  /** Whether a day can take two sessions: a training day other than the long day. */
+  const isDoubleable = (day: Weekday) => edit.weekdays.includes(day) && day !== longDay;
 
   const toGoal = (): NewGoal | string => {
     const legs = {
@@ -101,31 +109,19 @@ export default function GoalEditorScreen() {
       race_date: edit.raceDate,
       ...legs,
       weekdays: WEEKDAYS.filter((d) => edit.weekdays.includes(d)),
-      long_day: edit.weekdays.includes(edit.longDay) ? edit.longDay : edit.weekdays.at(-1)!,
+      double_days: multiSport ? WEEKDAYS.filter((d) => edit.doubleDays.includes(d) && isDoubleable(d)) : [],
+      long_day: longDay!,
     };
   };
 
-  const save = async () => {
+  /** Opens the preview of the plan, which saves it once applied. */
+  const preview = () => {
     const goal = toGoal();
     if (typeof goal === 'string') {
       Alert.alert("Can't save goal", goal);
       return;
     }
-    setSaving(true);
-    try {
-      const saved =
-        goal.id === undefined
-          ? await api.createGoal(goal, localDate())
-          : await api.updateGoal({ ...goal, id: goal.id }, localDate());
-      const open = () => router.replace({ pathname: '/plans/goal-calendar', params: { id: saved.goal.id } });
-      if (saved.warnings.length > 0)
-        Alert.alert('Plan created', saved.warnings.join('\n\n'), [{ text: 'OK', onPress: open }]);
-      else open();
-    } catch (e) {
-      Alert.alert("Couldn't save goal", (e as Error).message);
-    } finally {
-      setSaving(false);
-    }
+    router.push({ pathname: '/plans/goal-preview', params: { goal: JSON.stringify(goal) } });
   };
 
   const confirmDelete = () =>
@@ -148,6 +144,10 @@ export default function GoalEditorScreen() {
 
   const toggleDay = (day: Weekday) =>
     set({ weekdays: edit.weekdays.includes(day) ? edit.weekdays.filter((d) => d !== day) : [...edit.weekdays, day] });
+  const toggleDouble = (day: Weekday) =>
+    set({
+      doubleDays: edit.doubleDays.includes(day) ? edit.doubleDays.filter((d) => d !== day) : [...edit.doubleDays, day],
+    });
 
   const inputStyle = [styles.input, { color: theme.text, backgroundColor: theme.backgroundSelected }];
   const preset = GOAL_PRESETS.find(
@@ -270,12 +270,34 @@ export default function GoalEditorScreen() {
             />
           ))}
         </View>
+        {multiSport && (
+          <>
+            <ThemedText type="small" themeColor="textSecondary">
+              Two sessions on
+            </ThemedText>
+            <View style={styles.chips}>
+              {WEEKDAYS.filter(isDoubleable).map((day) => (
+                <Chip
+                  key={day}
+                  label={weekdayLabel(day, true)}
+                  accessibilityLabel={`Two sessions on ${weekdayLabel(day)}`}
+                  selected={edit.doubleDays.includes(day)}
+                  variant="secondary"
+                  inCard
+                  onPress={() => toggleDouble(day)}
+                />
+              ))}
+            </View>
+          </>
+        )}
         <ThemedText type="small" themeColor="textSecondary">
-          One session a day; a triathlon adds a short run after the long ride. Your strength plan carries on alongside.
+          {multiSport
+            ? 'One session a day, or two of different sports, morning and afternoon, on the days picked above. A triathlon adds a short run after the long ride. Your strength plan carries on alongside.'
+            : 'One session a day; a triathlon adds a short run after the long ride. Your strength plan carries on alongside.'}
         </ThemedText>
       </Card>
 
-      <Button title={isNew ? 'Create plan' : 'Save and replan'} loading={saving} onPress={save} />
+      <Button title={isNew ? 'Preview plan' : 'Preview changes'} onPress={preview} />
       {!isNew && <Button title="Delete goal" variant="danger" compact onPress={confirmDelete} />}
     </Screen>
   );

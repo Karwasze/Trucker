@@ -37,6 +37,7 @@ func (h *Handlers) RegisterRoutes(mux *http.ServeMux) {
 	api("/api/history", h.HistoryAPI)
 	api("/api/achievements", h.AchievementsAPI)
 	api("/api/goals", h.GoalsAPI)
+	api("/api/goals/preview", h.GoalPreviewAPI)
 	api("/api/goals/sessions", h.GoalSessionsAPI)
 	api("/api/goals/today", h.GoalTodayAPI)
 	api("/api/goals/match", h.GoalMatchAPI)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -43,25 +44,44 @@ const (
 // deactivating any other, and generates its plan. It returns the goal and
 // warnings about it.
 func (s *Store) CreateGoal(g Goal, today string) (Goal, []string, error) {
-	g.StartDate = today
-	g.Active = true
+	return s.saveGoal(g, today, s.createGoal)
+}
+
+// UpdateGoal replaces a goal's race and training days, keeping its start
+// and whether it's active, and regenerates its plan from today. Sessions
+// already filled are kept.
+func (s *Store) UpdateGoal(g Goal, today string) (Goal, []string, error) {
+	return s.saveGoal(g, today, s.updateGoal)
+}
+
+// saveGoal runs save in a transaction, committing it.
+func (s *Store) saveGoal(g Goal, today string, save func(*sql.Tx, Goal, string) (Goal, []string, error)) (Goal, []string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Goal{}, nil, err
 	}
 	defer tx.Rollback()
+	saved, warnings, err := save(tx, g, today)
+	if err != nil {
+		return Goal{}, nil, err
+	}
+	return saved, warnings, tx.Commit()
+}
 
+func (s *Store) createGoal(tx *sql.Tx, g Goal, today string) (Goal, []string, error) {
+	g.StartDate = today
+	g.Active = true
 	if _, err := tx.Exec("UPDATE goals SET active = 0"); err != nil {
 		return Goal{}, nil, err
 	}
-	weekdays, longDay, err := goalDays(g)
+	weekdays, doubleDays, longDay, err := goalDays(g)
 	if err != nil {
 		return Goal{}, nil, err
 	}
 	result, err := tx.Exec(`
-		INSERT INTO goals (name, race_date, start_date, swim_m, bike_m, run_m, weekdays, long_day, active)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-	`, g.Name, g.RaceDate, g.StartDate, g.SwimM, g.BikeM, g.RunM, weekdays, longDay)
+		INSERT INTO goals (name, race_date, start_date, swim_m, bike_m, run_m, weekdays, double_days, long_day, active)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+	`, g.Name, g.RaceDate, g.StartDate, g.SwimM, g.BikeM, g.RunM, weekdays, doubleDays, longDay)
 	if err != nil {
 		return Goal{}, nil, err
 	}
@@ -75,39 +95,132 @@ func (s *Store) CreateGoal(g Goal, today string) (Goal, []string, error) {
 	if err != nil {
 		return Goal{}, nil, err
 	}
-	return g, warnings, tx.Commit()
+	return g, warnings, nil
 }
 
-// UpdateGoal replaces a goal's race and training days, keeping its start
-// and whether it's active, and regenerates its plan from today. Sessions
-// already filled are kept.
-func (s *Store) UpdateGoal(g Goal, today string) (Goal, []string, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return Goal{}, nil, err
-	}
-	defer tx.Rollback()
-
+func (s *Store) updateGoal(tx *sql.Tx, g Goal, today string) (Goal, []string, error) {
 	existing, err := getGoal(tx, g.ID)
 	if err != nil {
 		return Goal{}, nil, err
 	}
 	g.StartDate, g.Active = existing.StartDate, existing.Active
-	weekdays, longDay, err := goalDays(g)
+	weekdays, doubleDays, longDay, err := goalDays(g)
 	if err != nil {
 		return Goal{}, nil, err
 	}
 	if _, err := tx.Exec(`
-		UPDATE goals SET name = ?, race_date = ?, swim_m = ?, bike_m = ?, run_m = ?, weekdays = ?, long_day = ?
+		UPDATE goals SET name = ?, race_date = ?, swim_m = ?, bike_m = ?, run_m = ?, weekdays = ?, double_days = ?,
+			long_day = ?
 		WHERE id = ?
-	`, g.Name, g.RaceDate, g.SwimM, g.BikeM, g.RunM, weekdays, longDay, g.ID); err != nil {
+	`, g.Name, g.RaceDate, g.SwimM, g.BikeM, g.RunM, weekdays, doubleDays, longDay, g.ID); err != nil {
 		return Goal{}, nil, err
 	}
 	warnings, err := s.regenerate(tx, g, today, today)
 	if err != nil {
 		return Goal{}, nil, err
 	}
-	return g, warnings, tx.Commit()
+	return g, warnings, nil
+}
+
+// GoalPreviewWeek is a week (from Monday) whose sessions saving a goal
+// would change: how many it held Before and would hold After, and the
+// sessions Added and Removed.
+type GoalPreviewWeek struct {
+	Monday  string           `json:"monday"`
+	Phase   string           `json:"phase"`
+	Before  int              `json:"before"`
+	After   int              `json:"after"`
+	Added   []PlannedSession `json:"added"`
+	Removed []PlannedSession `json:"removed"`
+}
+
+// GoalPreview is what saving a goal would do to its plan: the weeks it
+// changes, by Monday, and warnings about the goal.
+type GoalPreview struct {
+	Warnings []string          `json:"warnings"`
+	Weeks    []GoalPreviewWeek `json:"weeks"`
+}
+
+// PreviewGoal works out what saving the goal as of today would do, without
+// saving it: UpdateGoal for a goal with an ID, else CreateGoal, whose every
+// week is new. It returns ErrGoalNotFound for an unknown ID.
+func (s *Store) PreviewGoal(g Goal, today string) (GoalPreview, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return GoalPreview{}, err
+	}
+	// Saved inside the transaction, which is never committed.
+	defer tx.Rollback()
+
+	save := s.createGoal
+	before := []PlannedSession{}
+	if g.ID != 0 {
+		save = s.updateGoal
+		if before, err = querySessions(tx, "goal_id = ?", g.ID); err != nil {
+			return GoalPreview{}, err
+		}
+	}
+	saved, warnings, err := save(tx, g, today)
+	if err != nil {
+		return GoalPreview{}, err
+	}
+	after, err := querySessions(tx, "goal_id = ?", saved.ID)
+	if err != nil {
+		return GoalPreview{}, err
+	}
+	return GoalPreview{Warnings: warnings, Weeks: diffWeeks(before, after)}, nil
+}
+
+// diffWeeks compares two plans week by week, returning the weeks that
+// differ. Sessions are the same when on the same day, of the same sport,
+// kind and time of day, and described the same, which covers their targets.
+func diffWeeks(before, after []PlannedSession) []GoalPreviewWeek {
+	key := func(p PlannedSession) string {
+		return p.Date + "|" + p.Activity + "|" + p.Kind + "|" + p.TimeOfDay + "|" + p.Description
+	}
+	weeks := make(map[string]*GoalPreviewWeek)
+	week := func(p PlannedSession) *GoalPreviewWeek {
+		d, _ := time.Parse(dateLayout, p.Date)
+		monday := mondayOf(d).Format(dateLayout)
+		if weeks[monday] == nil {
+			weeks[monday] = &GoalPreviewWeek{Monday: monday, Added: []PlannedSession{}, Removed: []PlannedSession{}}
+		}
+		return weeks[monday]
+	}
+
+	// Count each key, so repeats are matched one for one.
+	remaining := make(map[string]int)
+	for _, p := range before {
+		week(p).Before++
+		week(p).Phase = p.Phase
+		remaining[key(p)]++
+	}
+	for _, p := range after {
+		w := week(p)
+		w.After++
+		w.Phase = p.Phase
+		if remaining[key(p)] > 0 {
+			remaining[key(p)]--
+			continue
+		}
+		w.Added = append(w.Added, p)
+	}
+	for _, p := range slices.Backward(before) {
+		if remaining[key(p)] > 0 {
+			remaining[key(p)]--
+			w := week(p)
+			w.Removed = slices.Insert(w.Removed, 0, p)
+		}
+	}
+
+	changed := []GoalPreviewWeek{}
+	for _, w := range weeks {
+		if len(w.Added) > 0 || len(w.Removed) > 0 {
+			changed = append(changed, *w)
+		}
+	}
+	slices.SortFunc(changed, func(a, b GoalPreviewWeek) int { return strings.Compare(a.Monday, b.Monday) })
+	return changed
 }
 
 // DeleteGoal deletes a goal and its plan, reporting whether it existed.
@@ -398,22 +511,44 @@ func previousLevel(sessions []PlannedSession, weeks []planWeek, from time.Time) 
 	return nil
 }
 
-// goalDays encodes a goal's training days as a bitmask (bit 0 = Monday) and
-// its long day as 1 (Monday) to 7.
-func goalDays(g Goal) (int, int, error) {
+// goalDays encodes a goal's training days and double days as bitmasks (bit
+// 0 = Monday) and its long day as 1 (Monday) to 7.
+func goalDays(g Goal) (weekdays, doubleDays, longDay int, err error) {
+	if weekdays, err = weekdayMask(g.Weekdays); err != nil {
+		return 0, 0, 0, err
+	}
+	if doubleDays, err = weekdayMask(g.DoubleDays); err != nil {
+		return 0, 0, 0, err
+	}
+	longDay, err = weekdayNumber(g.LongDay)
+	return weekdays, doubleDays, longDay, err
+}
+
+// weekdayMask encodes weekdays as a bitmask, bit 0 = Monday.
+func weekdayMask(days []string) (int, error) {
 	mask := 0
-	for _, day := range g.Weekdays {
+	for _, day := range days {
 		n, err := weekdayNumber(day)
 		if err != nil {
-			return 0, 0, err
+			return 0, err
 		}
 		mask |= 1 << (n - 1)
 	}
-	longDay, err := weekdayNumber(g.LongDay)
-	return mask, longDay, err
+	return mask, nil
 }
 
-const goalColumns = `id, name, race_date, start_date, swim_m, bike_m, run_m, weekdays, long_day, active`
+// maskWeekdays decodes a bitmask of weekdayMask, Monday first.
+func maskWeekdays(mask int) []string {
+	days := []string{}
+	for i, name := range weekdayNames {
+		if mask&(1<<i) != 0 {
+			days = append(days, name)
+		}
+	}
+	return days
+}
+
+const goalColumns = `id, name, race_date, start_date, swim_m, bike_m, run_m, weekdays, double_days, long_day, active`
 
 func getGoal(q querier, id int) (Goal, error) {
 	g, err := scanGoal(q.QueryRow(`SELECT `+goalColumns+` FROM goals WHERE id = ?`, id))
@@ -425,17 +560,12 @@ func getGoal(q querier, id int) (Goal, error) {
 
 func scanGoal(row interface{ Scan(...any) error }) (Goal, error) {
 	var g Goal
-	var mask, longDay int
+	var mask, doubleMask, longDay int
 	if err := row.Scan(&g.ID, &g.Name, &g.RaceDate, &g.StartDate, &g.SwimM, &g.BikeM, &g.RunM,
-		&mask, &longDay, &g.Active); err != nil {
+		&mask, &doubleMask, &longDay, &g.Active); err != nil {
 		return Goal{}, err
 	}
-	g.Weekdays = []string{}
-	for i, name := range weekdayNames {
-		if mask&(1<<i) != 0 {
-			g.Weekdays = append(g.Weekdays, name)
-		}
-	}
+	g.Weekdays, g.DoubleDays = maskWeekdays(mask), maskWeekdays(doubleMask)
 	if longDay >= 1 && longDay <= 7 {
 		g.LongDay = weekdayNames[longDay-1]
 	}
@@ -445,7 +575,7 @@ func scanGoal(row interface{ Scan(...any) error }) (Goal, error) {
 const sessionColumns = `id, goal_id, date, activity, kind, phase, target_distance_m, target_duration_s,
 	intensity, description, speed_min, speed_max, hr_min, hr_max, reps, rep_distance_m, rep_duration_s,
 	recovery_s, cardio_workout_id, tempo_distance_m, tempo_speed_min, tempo_speed_max, tempo_hr_min,
-	tempo_hr_max, tempo_position`
+	tempo_hr_max, tempo_position, time_of_day`
 
 // querySessions returns the sessions matching where, by date then ID.
 func querySessions(q querier, where string, args ...any) ([]PlannedSession, error) {
@@ -458,14 +588,15 @@ func querySessions(q querier, where string, args ...any) ([]PlannedSession, erro
 	for rows.Next() {
 		var p PlannedSession
 		var tempoDistance *float64
-		var tempoPosition sql.NullString
+		var tempoPosition, timeOfDay sql.NullString
 		var tempo TempoBlock
 		if err := rows.Scan(&p.ID, &p.GoalID, &p.Date, &p.Activity, &p.Kind, &p.Phase, &p.TargetDistanceM,
 			&p.TargetDurationS, &p.Intensity, &p.Description, &p.SpeedMin, &p.SpeedMax, &p.HRMin, &p.HRMax,
 			&p.Reps, &p.RepDistanceM, &p.RepDurationS, &p.RecoveryS, &p.CardioWorkoutID, &tempoDistance,
-			&tempo.SpeedMin, &tempo.SpeedMax, &tempo.HRMin, &tempo.HRMax, &tempoPosition); err != nil {
+			&tempo.SpeedMin, &tempo.SpeedMax, &tempo.HRMin, &tempo.HRMax, &tempoPosition, &timeOfDay); err != nil {
 			return nil, err
 		}
+		p.TimeOfDay = timeOfDay.String
 		if tempoDistance != nil {
 			tempo.DistanceM, tempo.Position = *tempoDistance, tempoPosition.String
 			p.TempoBlock = &tempo
@@ -490,12 +621,12 @@ func insertSession(tx *sql.Tx, p PlannedSession) error {
 		INSERT INTO planned_sessions (goal_id, date, activity, kind, phase, target_distance_m,
 			target_duration_s, intensity, description, speed_min, speed_max, hr_min, hr_max, reps,
 			rep_distance_m, rep_duration_s, recovery_s, cardio_workout_id, tempo_distance_m, tempo_speed_min,
-			tempo_speed_max, tempo_hr_min, tempo_hr_max, tempo_position)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			tempo_speed_max, tempo_hr_min, tempo_hr_max, tempo_position, time_of_day)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, p.GoalID, p.Date, p.Activity, p.Kind, p.Phase, p.TargetDistanceM, p.TargetDurationS, p.Intensity,
 		p.Description, p.SpeedMin, p.SpeedMax, p.HRMin, p.HRMax, p.Reps, p.RepDistanceM, p.RepDurationS,
 		p.RecoveryS, p.CardioWorkoutID, tempo.DistanceM, tempo.SpeedMin, tempo.SpeedMax, tempo.HRMin, tempo.HRMax,
-		tempo.Position)
+		tempo.Position, sql.NullString{String: p.TimeOfDay, Valid: p.TimeOfDay != ""})
 	return err
 }
 
@@ -517,7 +648,8 @@ func goalLegsValid(g Goal) bool {
 
 // ValidateGoal checks a goal can be planned from today: a name, a race
 // after today, at least one leg, known training days including the long
-// day.
+// day, and double days only for a race of several sports, on training days
+// other than the long day.
 func ValidateGoal(g Goal, today string) error {
 	switch {
 	case g.Name == "":
@@ -533,9 +665,20 @@ func ValidateGoal(g Goal, today string) error {
 	case !slices.Contains(g.Weekdays, g.LongDay):
 		return errors.New("long_day must be one of the training days")
 	}
-	for _, day := range g.Weekdays {
+	for _, day := range slices.Concat(g.Weekdays, g.DoubleDays) {
 		if !IsWeekday(day) {
 			return errors.New("unknown weekday " + day)
+		}
+	}
+	if len(g.DoubleDays) > 0 && len(g.legs()) < 2 {
+		return errors.New("double days need a race of two or more sports")
+	}
+	for _, day := range g.DoubleDays {
+		switch {
+		case !slices.Contains(g.Weekdays, day):
+			return errors.New("double days must be training days")
+		case day == g.LongDay:
+			return errors.New("the long day can't be a double day")
 		}
 	}
 	return nil

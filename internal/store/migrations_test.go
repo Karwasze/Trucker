@@ -47,8 +47,8 @@ func TestMigrate_IsIdempotent(t *testing.T) {
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("failed to count schema_migrations: %v", err)
 	}
-	if count != 22 {
-		t.Errorf("expected 22 applied migrations, got %d", count)
+	if count != 23 {
+		t.Errorf("expected 23 applied migrations, got %d", count)
 	}
 }
 
@@ -719,5 +719,54 @@ func TestMigrate_UpgradeFromV20ClearsProteinKeepingDiet(t *testing.T) {
 	}
 	if target, err := s.TargetWeight(); err != nil || target == nil || *target != 78 {
 		t.Errorf("expected the target weight kept, got %v (%v)", target, err)
+	}
+}
+
+func TestMigrate_UpgradeFromV22KeepsGoalsWithoutDoubleDays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v22.db")
+
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatalf("failed to open db: %v", err)
+	}
+	stmts := []string{"CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"}
+	for i := 1; i <= 22; i++ {
+		matches, err := fs.Glob(migrationsFS, fmt.Sprintf("migrations/%04d_*.sql", i))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("failed to find migration %d: %v", i, err)
+		}
+		contents, err := migrationsFS.ReadFile(matches[0])
+		if err != nil {
+			t.Fatalf("failed to read %s: %v", matches[0], err)
+		}
+		stmts = append(stmts, string(contents),
+			fmt.Sprintf("INSERT INTO schema_migrations (version, applied_at) VALUES (%d, '2026-01-01T00:00:00Z')", i))
+	}
+	stmts = append(stmts,
+		`INSERT INTO goals (id, name, race_date, start_date, swim_m, bike_m, run_m, weekdays, long_day)
+			VALUES (1, 'Half', '2027-06-06', '2026-12-07', 1900, 90000, 21097, 107, 7)`,
+		`INSERT INTO planned_sessions (id, goal_id, date, activity, kind, phase, target_distance_m, description)
+			VALUES (1, 1, '2026-12-08', 'swimming', 'long', 'base', 1500, 'Long swim 1500 m · zone 2')`,
+	)
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("failed to build v22 database: %v", err)
+		}
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("failed to open and migrate v22 database: %v", err)
+	}
+	defer s.Close()
+
+	g, err := s.GetGoal(1)
+	if err != nil || len(g.Weekdays) != 5 || g.LongDay != "sunday" || len(g.DoubleDays) != 0 {
+		t.Errorf("expected the goal kept, without double days, got %+v (%v)", g, err)
+	}
+	sessions, err := querySessions(s.db, "id = 1")
+	if err != nil || len(sessions) != 1 || sessions[0].TimeOfDay != "" || sessions[0].Description != "Long swim 1500 m · zone 2" {
+		t.Errorf("expected the session kept, without a time of day, got %+v (%v)", sessions, err)
 	}
 }

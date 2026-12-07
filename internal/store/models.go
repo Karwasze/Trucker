@@ -370,8 +370,11 @@ type Goal struct {
 	BikeM     *float64 `json:"bike_m,omitempty"`
 	RunM      *float64 `json:"run_m,omitempty"`
 	Weekdays  []string `json:"weekdays"`
-	LongDay   string   `json:"long_day"`
-	Active    bool     `json:"active"`
+	// DoubleDays are training days, never the long day, with a second
+	// session of another sport (see pairDoubles).
+	DoubleDays []string `json:"double_days"`
+	LongDay    string   `json:"long_day"`
+	Active     bool     `json:"active"`
 }
 
 // Kinds of a PlannedSession.
@@ -402,25 +405,28 @@ const (
 // middle. CardioWorkoutID is the imported workout that
 // filled it; Workout and Verdict are filled in when sessions are read.
 type PlannedSession struct {
-	ID              int            `json:"id"`
-	GoalID          int            `json:"goal_id"`
-	Date            string         `json:"date"`
-	Activity        string         `json:"activity"`
-	Kind            string         `json:"kind"`
-	Phase           string         `json:"phase"`
-	TargetDistanceM *float64       `json:"target_distance_m,omitempty"`
-	TargetDurationS *float64       `json:"target_duration_s,omitempty"`
-	Intensity       string         `json:"intensity"`
-	Description     string         `json:"description"`
-	SpeedMin        *float64       `json:"speed_min,omitempty"`
-	SpeedMax        *float64       `json:"speed_max,omitempty"`
-	HRMin           *float64       `json:"hr_min,omitempty"`
-	HRMax           *float64       `json:"hr_max,omitempty"`
-	Reps            *int           `json:"reps,omitempty"`
-	RepDistanceM    *float64       `json:"rep_distance_m,omitempty"`
-	RepDurationS    *float64       `json:"rep_duration_s,omitempty"`
-	RecoveryS       *float64       `json:"recovery_s,omitempty"`
-	TempoBlock      *TempoBlock    `json:"tempo_block,omitempty"`
+	ID              int         `json:"id"`
+	GoalID          int         `json:"goal_id"`
+	Date            string      `json:"date"`
+	Activity        string      `json:"activity"`
+	Kind            string      `json:"kind"`
+	Phase           string      `json:"phase"`
+	TargetDistanceM *float64    `json:"target_distance_m,omitempty"`
+	TargetDurationS *float64    `json:"target_duration_s,omitempty"`
+	Intensity       string      `json:"intensity"`
+	Description     string      `json:"description"`
+	SpeedMin        *float64    `json:"speed_min,omitempty"`
+	SpeedMax        *float64    `json:"speed_max,omitempty"`
+	HRMin           *float64    `json:"hr_min,omitempty"`
+	HRMax           *float64    `json:"hr_max,omitempty"`
+	Reps            *int        `json:"reps,omitempty"`
+	RepDistanceM    *float64    `json:"rep_distance_m,omitempty"`
+	RepDurationS    *float64    `json:"rep_duration_s,omitempty"`
+	RecoveryS       *float64    `json:"recovery_s,omitempty"`
+	TempoBlock      *TempoBlock `json:"tempo_block,omitempty"`
+	// TimeOfDay is TimeMorning or TimeAfternoon on a day of two sessions,
+	// else empty.
+	TimeOfDay       string         `json:"time_of_day,omitempty"`
 	CardioWorkoutID *int           `json:"cardio_workout_id,omitempty"`
 	Workout         *CardioWorkout `json:"workout,omitempty"`
 	Verdict         *Verdict       `json:"verdict,omitempty"`
@@ -438,6 +444,12 @@ type TempoBlock struct {
 	HRMin     *float64 `json:"hr_min,omitempty"`
 	HRMax     *float64 `json:"hr_max,omitempty"`
 }
+
+// Times of day of a PlannedSession on a day of two.
+const (
+	TimeMorning   = "morning"
+	TimeAfternoon = "afternoon"
+)
 
 // BlockAtEnd is the Position of a TempoBlock finishing its session.
 const BlockAtEnd = "end"

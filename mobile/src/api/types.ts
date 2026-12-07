@@ -305,6 +305,8 @@ export type Goal = {
   bike_m?: number;
   run_m?: number;
   weekdays: Weekday[];
+  /** Training days, never the long day, with a second session of another sport. */
+  double_days?: Weekday[];
   long_day: Weekday;
   active: boolean;
 };
@@ -363,6 +365,8 @@ export type PlannedSession = {
   rep_distance_m?: number;
   rep_duration_s?: number;
   recovery_s?: number;
+  /** On a day of two sessions, when in the day this one is done. */
+  time_of_day?: TimeOfDay;
   cardio_workout_id?: number;
   /** The workout that filled it, without samples. */
   workout?: CardioWorkout;
@@ -372,6 +376,21 @@ export type PlannedSession = {
 export type GoalToday = { goal: Goal | null; sessions: PlannedSession[] };
 
 export type SavedGoal = { goal: Goal; warnings: string[] };
+
+export type TimeOfDay = 'morning' | 'afternoon';
+
+/** A week (from `monday`) that saving a goal would change, with its session counts before and after. */
+export type GoalPreviewWeek = {
+  monday: string;
+  phase: GoalPhase;
+  before: number;
+  after: number;
+  added: PlannedSession[];
+  removed: PlannedSession[];
+};
+
+/** What saving a goal would do to its plan: the weeks it changes (every week of a new goal). */
+export type GoalPreview = { warnings: string[]; weeks: GoalPreviewWeek[] };
 
 /** Mirrors the store's triathlon classes, by distance. */
 export type TriathlonClass = 'sprint' | 'quarter' | 'half' | 'full' | 'custom';

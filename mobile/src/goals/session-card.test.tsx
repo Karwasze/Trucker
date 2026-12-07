@@ -63,3 +63,10 @@ test('shows the target after the name in grey', async () => {
   expect(screen.getByText('🏃 Easy run 8 km · zone 2')).toBeOnTheScreen();
   expect(screen.getByText(' · zone 2')).toHaveStyle({ color: Colors.light.textSecondary });
 });
+
+test('a session on a day of two says when in the day it is', async () => {
+  await renderInApp(
+    <SessionDetails session={{ ...session, description: 'Easy run 6 km · zone 2', time_of_day: 'afternoon' }} compact />
+  );
+  expect(screen.getByText('🏃 Afternoon · Easy run 6 km · zone 2')).toBeOnTheScreen();
+});

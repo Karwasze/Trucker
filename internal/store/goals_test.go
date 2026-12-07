@@ -297,15 +297,32 @@ func TestValidateGoal(t *testing.T) {
 	if err := ValidateGoal(valid, "2026-10-19"); err != nil {
 		t.Fatalf("expected valid, got %v", err)
 	}
+	valid.SwimM, valid.DoubleDays = fp(750), []string{"monday", "friday"}
+	if err := ValidateGoal(valid, "2026-10-19"); err != nil {
+		t.Fatalf("expected double days valid for two sports, got %v", err)
+	}
 	for name, change := range map[string]func(*Goal){
-		"no name":            func(g *Goal) { g.Name = "" },
-		"race in the past":   func(g *Goal) { g.RaceDate = "2026-10-01" },
-		"bad date":           func(g *Goal) { g.RaceDate = "Jan 10" },
-		"no legs":            func(g *Goal) { g.RunM = nil },
-		"negative leg":       func(g *Goal) { g.SwimM = fp(-1) },
-		"no days":            func(g *Goal) { g.Weekdays = nil },
-		"long day not a day": func(g *Goal) { g.LongDay = "saturday" },
-		"unknown day":        func(g *Goal) { g.Weekdays = append(g.Weekdays, "funday") },
+		"no name":                 func(g *Goal) { g.Name = "" },
+		"race in the past":        func(g *Goal) { g.RaceDate = "2026-10-01" },
+		"bad date":                func(g *Goal) { g.RaceDate = "Jan 10" },
+		"no legs":                 func(g *Goal) { g.RunM = nil },
+		"negative leg":            func(g *Goal) { g.SwimM = fp(-1) },
+		"no days":                 func(g *Goal) { g.Weekdays = nil },
+		"long day not a day":      func(g *Goal) { g.LongDay = "saturday" },
+		"unknown day":             func(g *Goal) { g.Weekdays = append(g.Weekdays, "funday") },
+		"double day of one sport": func(g *Goal) { g.DoubleDays = []string{"monday"} },
+		"double day not a day": func(g *Goal) {
+			g.SwimM = fp(750)
+			g.DoubleDays = []string{"tuesday"}
+		},
+		"double long day": func(g *Goal) {
+			g.SwimM = fp(750)
+			g.DoubleDays = []string{"sunday"}
+		},
+		"unknown double day": func(g *Goal) {
+			g.SwimM = fp(750)
+			g.DoubleDays = []string{"funday"}
+		},
 	} {
 		g := newGoal()
 		change(&g)
@@ -422,5 +439,116 @@ func TestAdapt_HeartRateNeverChangesThePlan(t *testing.T) {
 	inZone, below := nextQuality(152), nextQuality(120)
 	if inZone == 0 || below != inZone {
 		t.Errorf("expected next week's quality sessions alike, got %d in zone and %d below", inZone, below)
+	}
+}
+
+func countRows(t *testing.T, s *Store, table string) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestPreviewGoal_NewGoalShowsWholePlanAndSavesNothing(t *testing.T) {
+	s := newTestStore(t)
+	active := mustCreateGoal(t, s, newGoal(), "2026-10-19")
+	goals, sessions := countRows(t, s, "goals"), countRows(t, s, "planned_sessions")
+
+	preview, err := s.PreviewGoal(halfTriDoubles(), "2026-10-19")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, s, "goals") != goals || countRows(t, s, "planned_sessions") != sessions {
+		t.Error("expected the preview to save nothing")
+	}
+	if got, _ := s.ActiveGoal(); got == nil || got.ID != active.ID {
+		t.Errorf("expected the active goal kept, got %+v", got)
+	}
+
+	if len(preview.Weeks) == 0 || preview.Warnings == nil {
+		t.Fatalf("expected every week of the plan and warnings, got %+v", preview)
+	}
+	first := preview.Weeks[0]
+	if first.Monday != "2026-10-19" || first.Phase != PhaseBase || first.Before != 0 || first.After != 7 ||
+		len(first.Added) != 7 || len(first.Removed) != 0 {
+		t.Errorf("expected the first week's seven sessions added, got %+v", first)
+	}
+	if last := preview.Weeks[len(preview.Weeks)-1]; last.Phase != PhaseRace {
+		t.Errorf("expected the plan to end in race week, got %+v", last)
+	}
+}
+
+func TestPreviewGoal_EditShowsChangedWeeks(t *testing.T) {
+	s := newTestStore(t)
+	single := halfTriDoubles()
+	single.DoubleDays = nil
+	g := mustCreateGoal(t, s, single, "2026-10-19")
+	before := sessionsOn(t, s, g.ID, "", "", "2026-10-19")
+
+	// Unchanged, nothing changes.
+	preview, err := s.PreviewGoal(g, "2026-10-19")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Weeks) != 0 {
+		t.Errorf("expected no changes, got %+v", preview.Weeks)
+	}
+
+	// Doubles add sessions to every training week.
+	g.DoubleDays = []string{"tuesday", "thursday"}
+	preview, err = s.PreviewGoal(g, "2026-10-19")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := sessionsOn(t, s, g.ID, "", "", "2026-10-19"); len(after) != len(before) {
+		t.Errorf("expected the preview to save nothing, got %d sessions, not %d", len(after), len(before))
+	}
+	if got, _ := s.GetGoal(g.ID); len(got.DoubleDays) != 0 {
+		t.Errorf("expected the goal unchanged, got %+v", got)
+	}
+	if len(preview.Weeks) == 0 {
+		t.Fatal("expected changed weeks")
+	}
+	first := preview.Weeks[0]
+	if first.Monday != "2026-10-19" || first.Before != 5 || first.After != 7 || len(first.Added) == 0 {
+		t.Errorf("expected the first week to go from 5 to 7 sessions, got %+v", first)
+	}
+	if len(first.Added)-len(first.Removed) != 2 {
+		t.Errorf("expected two sessions more, got %d added and %d removed", len(first.Added), len(first.Removed))
+	}
+	for _, w := range preview.Weeks {
+		if len(w.Added) == 0 && len(w.Removed) == 0 {
+			t.Errorf("expected only changed weeks, got %+v", w)
+		}
+	}
+
+	g.ID = 999
+	if _, err := s.PreviewGoal(g, "2026-10-19"); !errors.Is(err, ErrGoalNotFound) {
+		t.Errorf("expected ErrGoalNotFound, got %v", err)
+	}
+}
+
+func TestUpdateGoal_SavesDoubleDays(t *testing.T) {
+	s := newTestStore(t)
+	g := mustCreateGoal(t, s, halfTriDoubles(), "2026-10-19")
+	if got, _ := s.GetGoal(g.ID); fmt.Sprint(got.DoubleDays) != "[tuesday thursday]" {
+		t.Errorf("expected the double days saved, got %v", got.DoubleDays)
+	}
+	tuesday := sessionsOn(t, s, g.ID, "2026-10-20", "2026-10-20", "2026-10-19")
+	if len(tuesday) != 2 || tuesday[0].TimeOfDay != TimeMorning || tuesday[1].TimeOfDay != TimeAfternoon {
+		t.Errorf("expected a morning and an afternoon session on Tuesday, got %+v", tuesday)
+	}
+
+	g.DoubleDays = nil
+	if _, _, err := s.UpdateGoal(g, "2026-10-19"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetGoal(g.ID); len(got.DoubleDays) != 0 {
+		t.Errorf("expected the double days cleared, got %v", got.DoubleDays)
+	}
+	if tuesday := sessionsOn(t, s, g.ID, "2026-10-20", "2026-10-20", "2026-10-19"); len(tuesday) != 1 || tuesday[0].TimeOfDay != "" {
+		t.Errorf("expected one session on Tuesday, got %+v", tuesday)
 	}
 }

@@ -182,3 +182,49 @@ func TestGoalSessionsAndMatchAPI(t *testing.T) {
 		}
 	}
 }
+
+const halfTriJSON = `{"name":"Half","race_date":"2027-04-04","swim_m":1900,"bike_m":90000,"run_m":21097,
+	"weekdays":["monday","tuesday","thursday","saturday","sunday"],"double_days":["tuesday","thursday"],
+	"long_day":"sunday"}`
+
+func TestGoalPreviewAPI(t *testing.T) {
+	h, _ := newTestHandlers(t)
+	goal := createGoal(t, h)
+
+	preview := func(body string) (int, store.GoalPreview) {
+		w := serve(t, h.GoalPreviewAPI, "POST", "/api/goals/preview?date=2026-10-19", body)
+		var res store.GoalPreview
+		json.NewDecoder(w.Body).Decode(&res)
+		return w.Code, res
+	}
+
+	// A new goal: every week, nothing saved.
+	code, res := preview(halfTriJSON)
+	if code != http.StatusOK || len(res.Weeks) == 0 || res.Weeks[0].After != 7 || res.Warnings == nil {
+		t.Fatalf("expected the new plan, got %d %+v", code, res)
+	}
+	w := serve(t, h.GoalsAPI, "GET", "/api/goals", "")
+	var goals []store.Goal
+	json.NewDecoder(w.Body).Decode(&goals)
+	if len(goals) != 1 || goals[0].ID != goal.ID || !goals[0].Active {
+		t.Errorf("expected only the saved goal, still active, got %+v", goals)
+	}
+
+	// An edit: only the weeks it changes.
+	edit := strings.Replace(tenKJSON, `"name":"10k"`, fmt.Sprintf(`"id":%d,"name":"10k"`, goal.ID), 1)
+	if code, res := preview(edit); code != http.StatusOK || len(res.Weeks) != 0 {
+		t.Errorf("expected no changes, got %d %+v", code, res)
+	}
+
+	missing := strings.Replace(tenKJSON, `"name":"10k"`, `"id":999,"name":"10k"`, 1)
+	if code, _ := preview(missing); code != http.StatusNotFound {
+		t.Errorf("expected 404 previewing a missing goal, got %d", code)
+	}
+	oneSport := strings.Replace(tenKJSON, `"long_day"`, `"double_days":["monday"],"long_day"`, 1)
+	if code, _ := preview(oneSport); code != http.StatusBadRequest {
+		t.Errorf("expected 400 for double days of one sport, got %d", code)
+	}
+	if w := serve(t, h.GoalPreviewAPI, "GET", "/api/goals/preview", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("expected 405, got %d", w.Code)
+	}
+}

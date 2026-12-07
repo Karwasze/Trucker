@@ -328,10 +328,11 @@ export default function TodayScreen() {
   );
 }
 
+/** Short enough to sit on one line beside the lift's name. */
 const RESULT_LABEL: Record<ProgressionResult['result'], string> = {
-  progressed: 'Weight goes up next time',
-  missed: 'Missed — same weight, one more rep next time',
-  deloaded: 'Deloaded — 10% lighter next time',
+  progressed: 'Weight goes up',
+  missed: 'Same weight, +1 rep',
+  deloaded: 'Deload −10%',
 };
 
 /** Bodyweight exercises progress by reps, not weight. */
@@ -339,7 +340,7 @@ const isBodyweight = (exercises: Exercise[], name: string) =>
   exercises.filter((e) => e.name === name).every((e) => e.sets.every((s) => s.weight === 0));
 
 const resultLabel = (p: ProgressionResult, exercises: Exercise[]) =>
-  p.result === 'progressed' && isBodyweight(exercises, p.exercise) ? 'One more rep next time' : RESULT_LABEL[p.result];
+  p.result === 'progressed' && isBodyweight(exercises, p.exercise) ? '+1 rep' : RESULT_LABEL[p.result];
 
 function LoggedSummary({ progression, exercises }: { progression: ProgressionResult[]; exercises: Exercise[] }) {
   const theme = useTheme();
@@ -382,14 +383,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
-  // The name keeps its width, so a long result wraps instead of breaking
-  // the name mid-word; a long name wraps between words within its share.
+  // The result is short and stays on one line; only an unusually long
+  // name gives way, wrapping between words.
   progressionName: {
-    flexShrink: 0,
-    maxWidth: '45%',
+    flexShrink: 1,
   },
   progressionResult: {
-    flexShrink: 1,
+    flexShrink: 0,
     marginLeft: 'auto',
     textAlign: 'right',
   },

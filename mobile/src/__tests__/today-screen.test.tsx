@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { screen, userEvent } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
-import type { NewWorkout, PlannedSession, PlanToday, Workout } from '@/api/types';
+import type { NewWorkout, PlannedSession, PlanToday, ProgressionResult, Workout } from '@/api/types';
 import TodayScreen from '@/app/(tabs)/(today)/index';
 import { syncLiveActivity } from '@/timer/native';
 import { mockAlerts, mockServer, renderInApp, selectPlan, setNow, type Request } from '@/test-utils';
@@ -30,7 +30,10 @@ const squatDay: PlanToday = {
  * The server, keeping workouts logged through it: Today checks the list to
  * notice a logged workout being deleted in History.
  */
-function server(day: PlanToday = squatDay, { saves = true, sessions = [] as PlannedSession[] } = {}) {
+function server(
+  day: PlanToday = squatDay,
+  { saves = true, sessions = [] as PlannedSession[], result = 'progressed' as ProgressionResult['result'] } = {}
+) {
   const workouts: Workout[] = day.workout ? [day.workout] : [];
   return mockServer({
     'GET /api/plans': [plan],
@@ -43,7 +46,7 @@ function server(day: PlanToday = squatDay, { saves = true, sessions = [] as Plan
       'POST /api/workouts': ({ body }: Request) => {
         const workout = { id: workouts.length + 1, ...(body as NewWorkout) };
         workouts.push(workout);
-        return { ...workout, progression: [{ exercise: 'Squat', result: 'progressed' }] };
+        return { ...workout, progression: [{ exercise: 'Squat', result }] };
       },
     }),
   });
@@ -88,14 +91,26 @@ test('finishing logs only the ticked sets and shows the progression', async () =
   await alerts.press('Finish');
 
   expect(await screen.findByText('Workout logged ✓')).toBeOnTheScreen();
-  expect(screen.getByText('Weight goes up next time')).toBeOnTheScreen();
-  // A long result doesn't squeeze the lift's name until it breaks mid-word.
-  expect(screen.getByText('Squat')).toHaveStyle({ flexShrink: 0, maxWidth: '45%' });
+  expect(screen.getByText('Weight goes up')).toBeOnTheScreen();
   expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
     date: TODAY,
     plan_id: 1,
     exercises: [{ name: 'Squat', sets: [{ weight: 100, reps: 5 }] }],
   });
+});
+
+test('a missed lift fits its result on one line beside the name', async () => {
+  server(squatDay, { result: 'missed' });
+  await selectPlan(1);
+  const alerts = mockAlerts();
+  const user = userEvent.setup();
+  await renderInApp(<TodayScreen />);
+  await user.press(await screen.findByRole('checkbox', { name: 'Set 1 done' }));
+  await user.press(screen.getByRole('button', { name: 'Finish workout · 1 sets' }));
+  await alerts.press('Finish');
+
+  // The short result keeps its width and sits at the right edge.
+  expect(await screen.findByText('Same weight, +1 rep')).toHaveStyle({ flexShrink: 0, textAlign: 'right' });
 });
 
 test('edited weights and reps are what gets logged', async () => {

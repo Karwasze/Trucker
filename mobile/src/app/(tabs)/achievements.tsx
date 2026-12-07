@@ -20,11 +20,11 @@ import { LevelCard, ProgressBar } from '@/achievements/level-card';
 import { Statistics } from '@/achievements/statistics';
 import { localDate } from '@/api/client';
 import type { Achievement, AchievementTier } from '@/api/types';
-import { PillSwitch } from '@/components/pill-switch';
 import { ThemedText } from '@/components/themed-text';
 import { Card, Message, Screen, SectionLabel } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useQuery } from '@/hooks/use-query';
+import { TileButton } from '@/progress/tile';
 import { useSettings } from '@/settings/settings-context';
 import { formatDate } from '@/workout/format';
 
@@ -36,7 +36,7 @@ const VIEWS: { key: ScreenView; label: string }[] = [
   { key: 'statistics', label: 'Statistics' },
 ];
 
-/** Achievements and lifetime statistics, switched by a pill, under the level reached. */
+/** Achievements and lifetime statistics, switched by tile buttons, under the level reached. */
 export default function AchievementsScreen() {
   const { api, serverUrl } = useSettings();
   const [view, setView] = useState<ScreenView>('achievements');
@@ -52,7 +52,11 @@ export default function AchievementsScreen() {
         achievements.refresh();
         stats.refresh();
       }}>
-      <PillSwitch options={VIEWS} value={view} onChange={setView} accessibilityLabel="View" />
+      <View accessibilityRole="tablist" accessibilityLabel="View" style={styles.views}>
+        {VIEWS.map((v) => (
+          <TileButton key={v.key} label={v.label} selected={v.key === view} onPress={() => setView(v.key)} />
+        ))}
+      </View>
       {stats.data && <LevelCard level={stats.data.level} />}
       {view === 'achievements' ? (
         achievements.data ? (
@@ -211,6 +215,10 @@ function TierRow({
 }
 
 const styles = StyleSheet.create({
+  views: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
   section: {
     gap: Spacing.two,
   },
